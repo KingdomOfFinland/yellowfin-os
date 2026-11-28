@@ -21,6 +21,8 @@ void gfx_blend_rect(int x, int y, int w, int h, uint32_t c, uint32_t alpha); /* 
 void gfx_text(int x, int y, const char *s, uint32_t fg);
 void gfx_text_mono(int x, int y, const char *s, uint32_t fg);
 int  gfx_text_width(const char *s);
+void gfx_cache_save(void);
+int gfx_cache_restore(void);
 
 void gfx_blit(const gfx_image *im, int x, int y);
 void gfx_blit_scaled(const gfx_image *im, int x, int y, int w, int h);
