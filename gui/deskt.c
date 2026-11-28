@@ -359,7 +359,7 @@ static void draw_bin_icon(int x, int y)       /* placeholder, swap for an XPM la
 static void draw_about(int x, int y)
 {
     static const char *lines[] = {
-        "Yellowfin OS 0.3", "Codename: Fish", "Architecture: i686",
+        "Yellowfin OS 0.3.1", "Codename: Fish", "Architecture: i686",
         "Graphics: VBE framebuffer", "Shell: fsh", "Kernel: Corn"
     };
 
@@ -491,8 +491,8 @@ static void draw_desktop_rect(int fx, int fy, int fw, int fh)
                     ic->label, 0xFFFFFF);
     }
 
-    shadow_text(w - gfx_text_width("YellowFinOS 0.3") - 16, h - GLASS_TASKBAR_H - 24,
-                "YellowFinOS 0.3", 0xD8E8F8);
+    shadow_text(w - gfx_text_width("YellowFinOS 0.3.1") - 16, h - GLASS_TASKBAR_H - 24,
+                "YellowFinOS 0.3.1", 0xD8E8F8);
 
     draw_windows();
     glass_taskbar();
