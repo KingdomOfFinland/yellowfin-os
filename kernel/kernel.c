@@ -8,7 +8,7 @@
 #include "mem.h"
 #include "ui.h"
 #include "graphics.h"
-#include "mouse.h"
+#include "mouse.h" B
 #include "deskt.h"
 #include "glass.h"
 #include "keys.h"
@@ -22,6 +22,10 @@
 #include "tcp.h"
 #include "http.h"
 #include "tls/tls.h"
+#include "url.h"
+#include "web/web.h"
+#include "asset_install.h"
+#include "img.h"
 
 #define VGA_W 80
 #define VGA_H 25
@@ -102,7 +106,7 @@ void fbcon_draw_at(char ch, u32 col, u32 row, u8 attr);
 void wm_draw_desktop(void);
 void wm_draw_about(void);
 
-static void kputc(char c)
+void kputc(char c)
 {
     int fb;
 
@@ -144,14 +148,14 @@ static void kputc(char c)
 }
 
 /* Print a string */
-static void kputs(const char *s)
+void kputs(const char *s)
 {
     while (*s)
         kputc(*s++);
 }
 
 /* Print an unsigned integer */
-static void kputu(u32 n)
+void kputu(u32 n)
 {
     char tmp[11];
     int i = 0;
@@ -377,7 +381,7 @@ static void fetch(void)
     kputs("              OS: ");
 
     color = 0x07;
-    kputs("Yellowfin OS 0.3\n");
+    kputs("Yellowfin OS 0.3.1\n");
 
     color = 0x0E;
     kputs("              Arch: ");
@@ -439,6 +443,7 @@ static void run(char *cmd)
     kputs("Network:  netinfo, netstat, iptest, arp_test, ping <ip>\n");
     kputs("          nslookup <name>, httpget <host> [/path]\n");
     kputs("System:   install, crash <ud|div|gp>\n");
+	kputs("Picture:  img <path>, imgshow <path>\n");
 	
 	    } else if (streq(cmd, "netinfo")) {
         struct pci_device dev;
@@ -468,8 +473,8 @@ static void run(char *cmd)
         }
 
     } else if (streq(cmd, "ver")) {
-        kputs("Yellowfin OS 0.3\n");
-		kputs("The Network Update\n");
+        kputs("Yellowfin OS 0.3.1\n");
+		kputs("The Image Update\n");
         kputs("Codename: Fish\n");
         kputs("Architecture: i686\n");
         kputs("Shell: fsh\n");
@@ -478,16 +483,22 @@ static void run(char *cmd)
     } else if (streq(cmd, "clear")) {
         kclear();
 		
-    } else if (streq(cmd, "desktop")) {
-        if (!fbcon_on()) {
-            kputs("desktop: VBE framebuffer unavailable\n");
-            return;
-        }
-		
-		desktop_run(key_poll);
-        kclear();
+} else if (streq(cmd, "desktop")) {
+    kdebug("desktop", "command entered");
 
-    } else if (startswith(cmd, "echo ")) {
+    if (!fbcon_on()) {
+        kputs("desktop: VBE framebuffer unavailable\n");
+        return;
+    }
+
+    kdebug("desktop", "fbcon available");
+
+    desktop_run(key_poll);
+
+    kdebug("desktop", "desktop_run returned");
+    kclear();
+}
+     else if (startswith(cmd, "echo ")) {
         kputs(cmd + 5);
         kputc('\n');
 
@@ -850,7 +861,7 @@ static void run(char *cmd)
     kputs("  rx short:    "); kputu(eth_stats.rx_short);    kputc('\n');
     kputs("  tx frames:   "); kputu(eth_stats.tx_frames);   kputc('\n');
     kputs("  tx errors:   "); kputu(eth_stats.tx_errors);   kputc('\n');
-	    kputs("n\IPv4 statistics");
+	    kputs("\nIPv4 statistics");
     kputs("  rx total:    "); kputu(ipv4_stats.rx_total);     kputc('\n');
     kputs("  rx ok:       "); kputu(ipv4_stats.rx_ok);        kputc('\n');
     kputs("  bad length:  "); kputu(ipv4_stats.bad_length);   kputc('\n');
@@ -1083,6 +1094,29 @@ static void run(char *cmd)
             kputs("receive timed out");
         }
         kputc('\n');
+    }
+	
+	} else if (startswith(cmd, "img ")) {
+    char *arg = cmd + 4;
+
+    while (*arg == ' ')
+        arg++;
+
+    if (!img_describe(arg, kputs))
+        kputs("\n");
+	
+	} else if (startswith(cmd, "imgshow ")) {
+    char *arg = cmd + 8;
+
+    while (*arg == ' ')
+        arg++;
+
+    if (img_show(arg)) {
+        kputs("\npress any key to return...");
+        getkey();
+        kclear();
+    } else {
+        kputs("image display failed\n");
     }
 	
 } else if (streq(cmd, "mousetest")) {
@@ -1441,7 +1475,7 @@ void kernel_main(u32 magic, u32 mbi)
     klog_set_sink(log_sink);
 	
 
-    kinfo("kernel", "Yellowfin OS 0.3 (Corn Kernel) i686");
+    kinfo("kernel", "Yellowfin OS 0.3.1 (Corn Kernel) i686");
     mem_init(magic, mbi);
     kinfo("timer", "PIT running at 100 Hz");
     klog_probe_cpu();
@@ -1482,17 +1516,39 @@ void kernel_main(u32 magic, u32 mbi)
         kok("arp", "initialized with IP 10.0.2.15");
     }
 
-    {
-        int m = ftfs_init();
+{
+    int m = ftfs_init();
 
-        if (m == 0)
-            kerr("ftfs", "no data disk (start QEMU with a data.img drive)");
-        else if (m == 2)
+    if (m == 0) {
+        kerr("ftfs", "no data disk (start QEMU with a data.img drive)");
+    }
+    else {
+        if (m == 2)
             kwarn("ftfs", "blank data disk, formatted new FTFS");
         else
             kok("ftfs", "mounted, %u of 65403 blocks free",
                 ftfs_free_blocks());
+/* Install the BMP test asset. */
+{
+    int r = assets_install_test_bmp();
+
+    if (r == FTFS_OK)
+        kok("assets", "bitmap/test.bmp ready");
+    else
+        kerr("assets", "test.bmp installation failed: %d", r);
+}
+
+/* Install the PNG test asset. */
+{
+    int r = assets_install_test_png();
+
+    if (r == FTFS_OK)
+        kok("assets", "png/test.png ready");
+    else
+        kerr("assets", "test.png installation failed: %d", r);
+}
     }
+}
 
     kok("kernel", "boot complete, starting fsh");
     kputs("\nType 'help' for commands.\n\n");
@@ -1503,7 +1559,7 @@ void kernel_main(u32 magic, u32 mbi)
 
         color = 0x07;
         run(buf);
-    }
+}
 
 	}
 }
