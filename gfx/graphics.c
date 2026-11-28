@@ -9,8 +9,8 @@
 #define VBE_FB    (*(volatile uint32_t *)0x9028)
 #define FONT      ((const uint8_t *)0x9400)
 
-#define BACKBUF_ADDR 0x00400000u   /* 4 MiB: free RAM above the kernel */
-#define CACHEBUF_ADDR 0x00800000u  /* 8 MiB: wallpaper cache, same size as the back buffer */
+#define BACKBUF_ADDR  0x02000000u   /* 32 MiB .. 0x02384000 */
+#define CACHEBUF_ADDR 0x02400000u   /* 36 MiB .. 0x02784000 */
 
 static uint32_t *back;
 static uint32_t *cache;
@@ -272,8 +272,12 @@ void gfx_flip(void)
     gfx_flip_rect(0, 0, (int)W, (int)H);
 }
 
+
 void gfx_blit(const gfx_image *im, int x, int y)
 {
+    if (!im || !im->px || im->w <= 0 || im->h <= 0)
+        return;
+
     for (int j = 0; j < im->h; j++) {
         int yy = y + j;
 
@@ -282,15 +286,23 @@ void gfx_blit(const gfx_image *im, int x, int y)
 
         for (int i = 0; i < im->w; i++) {
             int xx = x + i;
-            uint32_t c = im->px[j * im->w + i];
 
-            if (xx < 0 || xx >= (int)W || !(c >> 24))
+            if (xx < 0 || xx >= (int)W)
                 continue;
 
-            back[yy * W + xx] = c & 0xFFFFFF;
+            uint32_t c = im->px[j * im->w + i];
+            uint32_t a = c >> 24;
+
+            if (a == 255) {
+                back[yy * W + xx] = c & 0xFFFFFF;
+            } else if (a != 0) {
+                back[yy * W + xx] =
+                    blend(back[yy * W + xx], c, a + (a >> 7));
+            }
         }
     }
 }
+
 
 void gfx_getrect(int x, int y, int w, int h, uint32_t *buf)
 {
@@ -332,7 +344,7 @@ void gfx_capture(void)
 
 void gfx_blit_scaled(const gfx_image *im, int x, int y, int w, int h)
 {
-    if (!im->px || w <= 0 || h <= 0)
+    if (!im || !im->px || im->w <= 0 || im->h <= 0 || w <= 0 || h <= 0)
         return;
 
     for (int j = 0; j < h; j++) {
@@ -343,12 +355,21 @@ void gfx_blit_scaled(const gfx_image *im, int x, int y, int w, int h)
 
         for (int i = 0; i < w; i++) {
             int xx = x + i;
-            uint32_t c = im->px[(j * im->h / h) * im->w + i * im->w / w];
 
-            if (xx < 0 || xx >= (int)W || !(c >> 24))
+            if (xx < 0 || xx >= (int)W)
                 continue;
 
-            back[yy * W + xx] = c & 0xFFFFFF;
+            uint32_t c =
+                im->px[(j * im->h / h) * im->w + (i * im->w / w)];
+
+            uint32_t a = c >> 24;
+
+            if (a == 255) {
+                back[yy * W + xx] = c & 0xFFFFFF;
+            } else if (a != 0) {
+                back[yy * W + xx] =
+                    blend(back[yy * W + xx], c, a + (a >> 7));
+            }
         }
     }
 }
