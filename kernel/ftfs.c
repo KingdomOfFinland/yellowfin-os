@@ -1,16 +1,35 @@
+/* FTFS v3
+ *
+ * Layout (512-byte blocks, all numbers 32-bit):
+ *   block 0                 superblock
+ *   1 .. table_blocks       file table, 8 records of 64 bytes per block
+ *   next map_blocks         allocation bitmap, 1 bit per block of the
+ *                           whole filesystem (metadata blocks are marked used)
+ *   first_data ..           file data, one contiguous run per file
+ *
+ * Sizes come from the device: the table size is min(FTFS_TABLE_CAP,
+ * total_blocks / 16), the bitmap is total_blocks / 4096 blocks.
+ *
+ * RAM use is fixed: the file table (FTFS_TABLE_CAP * 64 bytes) plus a few
+ * small buffers. The bitmap is never held whole; one bitmap block at a
+ * time is cached, so a huge disk costs no extra RAM.
+ */
 
 #include "ftfs.h"
 #include "ata.h"
 
-#define BLOCK_SIZE   512u
-#define TOTAL_BLOCKS 65536u
-#define MAX_FILES    64u
-#define NAME_LEN     20u
-#define TABLE_BLOCKS 4u
-#define MAP_BLOCKS   128u
-#define FIRST_DATA   133u
-#define MAGIC        0x53465446u
-#define ROOT_ID      0xFFFFu
+#define BLOCK_SIZE     512u
+#define MAGIC          0x53465446u
+#define ROOT_ID        0x00FFFFFFu      /* positive as an int, never an error code */
+#define NAME_DISK      32u              /* name bytes in a record on disk */
+#define NAME_LEN       ((u32)FTFS_NAME_LEN)
+#define REC_PER_BLOCK  8u
+#define MAP_BITS       4096u            /* bitmap bits per block */
+#define MIN_BLOCKS     256u
+#define CHUNK_BLOCKS   32u
+#define NO_MAP         0xFFFFFFFFu
+
+typedef u32 __attribute__((may_alias)) u32a;
 
 typedef struct {
     u32 magic;
@@ -19,30 +38,57 @@ typedef struct {
     u32 total_blocks;
     u32 max_files;
     u32 files_used;
+    u32 table_blocks;
+    u32 map_blocks;
+    u32 first_data;
+    u32 free_blocks;
 } __attribute__((packed)) ftfs_super;
 
-/* Exactly 32 bytes. The old v1 padding becomes type + parent_id. */
+/* Exactly 64 bytes. */
 typedef struct {
-    char name[NAME_LEN];
-    u32 size;
-    u16 first_block;
-    u16 block_count;
-    u8 used;
-    u8 type;
-    u16 parent_id;
-} __attribute__((packed)) ftfs_record;
+    char name[NAME_DISK];   /*  0 */
+    u64  modified;          /* 32  Unix seconds */
+    u32  size;              /* 40  bytes */
+    u32  first_block;       /* 44 */
+    u32  block_count;       /* 48 */
+    u32  parent_id;         /* 52 */
+    u8   used;              /* 56 */
+    u8   type;              /* 57 */
+    u16  reserved;          /* 58 */
+    u32  reserved2;         /* 60 */
+} ftfs_record;
 
-static u8 disk[FIRST_DATA * BLOCK_SIZE] __attribute__((aligned(4)));
+typedef char ftfs_record_must_be_64[(sizeof(ftfs_record) == 64) ? 1 : -1];
+typedef char ftfs_super_fits_block[(sizeof(ftfs_super) <= 512) ? 1 : -1];
+typedef char ftfs_cap_multiple_of_8[(FTFS_TABLE_CAP % 8 == 0) ? 1 : -1];
+
+static ftfs_record table[FTFS_TABLE_CAP] __attribute__((aligned(8)));
+static u8 tdirty[FTFS_TABLE_CAP / REC_PER_BLOCK];
+
+static u8 sb_raw[BLOCK_SIZE]    __attribute__((aligned(4)));
+static u8 mapbuf[BLOCK_SIZE]    __attribute__((aligned(4)));
 static u8 io_buffer[BLOCK_SIZE] __attribute__((aligned(4)));
+static u8 chunk[CHUNK_BLOCKS * BLOCK_SIZE] __attribute__((aligned(4)));
 
-#define SUPER ((ftfs_super *)(disk))
-#define TABLE ((ftfs_record *)(disk + BLOCK_SIZE))
-#define MAP   (disk + (1u + TABLE_BLOCKS) * BLOCK_SIZE)
+#define SUPER ((ftfs_super *)(sb_raw))
 
 static int f_ch = 0;
 static int f_sl = 1;
 static int f_mounted = 0;
 static u32 f_base = 0;
+static u32 f_dev = 0;        /* sectors on the device (from IDENTIFY) */
+
+static u32 f_total = 0;      /* blocks in the filesystem */
+static u32 f_max = 0;        /* records in the table */
+static u32 f_tblocks = 0;
+static u32 f_mblocks = 0;
+static u32 f_first = 0;      /* first data block */
+
+static u32 map_cached = NO_MAP;
+static u32 f_hint = 0;       /* next-fit start for allocation */
+static u32 gen = 1;          /* bumped on every table change */
+
+static u64 (*clock_fn)(void) = 0;
 
 /* ---------------------------------------------------------
    Basic helpers
@@ -78,41 +124,242 @@ static void zero(u8 *p, u32 n)
     for (i = 0; i < n; i++) p[i] = 0;
 }
 
+static u32 blocks_for(u32 bytes)
+{
+    return bytes / BLOCK_SIZE + ((bytes % BLOCK_SIZE) ? 1u : 0u);
+}
+
+static u64 now(void)
+{
+    return clock_fn ? clock_fn() : 0;
+}
+
+void ftfs_set_clock(u64 (*now_seconds)(void))
+{
+    clock_fn = now_seconds;
+}
+
+/* ---------------------------------------------------------
+   Disk access, relative to the filesystem base
+   --------------------------------------------------------- */
+
 static int dread(u32 lba, u32 n, void *buf)
 {
-    if (!f_mounted && lba >= TOTAL_BLOCKS) return -1;
+    if (lba + n < lba || lba + n > f_total) return -1;
     ata_select2(f_ch, f_sl);
     return ata_read(f_base + lba, n, buf);
 }
 
 static int dwrite(u32 lba, u32 n, const void *buf)
 {
-    if (lba + n > TOTAL_BLOCKS) return -1;
+    if (lba + n < lba || lba + n > f_total) return -1;
     ata_select2(f_ch, f_sl);
     return ata_write(f_base + lba, n, buf);
 }
 
-/* Save table and map first. Save the superblock last. */
-static int meta_save(void)
-{
-    if (dwrite(1, FIRST_DATA - 1, disk + BLOCK_SIZE))
-        return -1;
+/* ---------------------------------------------------------
+   Table and superblock saving
+   Only table blocks that changed are written. The superblock goes last.
+   --------------------------------------------------------- */
 
-    if (dwrite(0, 1, disk))
-        return -1;
+static void rec_touch(u32 i)
+{
+    tdirty[i / REC_PER_BLOCK] = 1;
+    gen++;
+}
+
+static int table_flush(void)
+{
+    u32 tb;
+
+    for (tb = 0; tb < f_tblocks; tb++) {
+        if (!tdirty[tb]) continue;
+
+        if (dwrite(1 + tb, 1, (u8 *)table + tb * BLOCK_SIZE))
+            return -1;
+
+        tdirty[tb] = 0;
+    }
 
     return 0;
 }
 
-static int save_table(void)
+static int super_save(void)
 {
-    return dwrite(1, TABLE_BLOCKS, disk + BLOCK_SIZE);
+    return dwrite(0, 1, sb_raw);
 }
 
-static int save_map(void)
+static int meta_save(void)
 {
-    return dwrite(1 + TABLE_BLOCKS, MAP_BLOCKS, MAP);
+    if (table_flush()) return -1;
+    return super_save();
 }
+
+/* ---------------------------------------------------------
+   Allocation bitmap, one block cached, write-through
+   --------------------------------------------------------- */
+
+static int map_load(u32 mb)
+{
+    if (map_cached == mb) return 0;
+
+    if (dread(1 + f_tblocks + mb, 1, mapbuf)) {
+        map_cached = NO_MAP;
+        return -1;
+    }
+
+    map_cached = mb;
+    return 0;
+}
+
+static int map_set_range(u32 start, u32 count, int val)
+{
+    while (count) {
+        u32 mb = start / MAP_BITS;
+        u32 bit = start % MAP_BITS;
+        u32 n = MAP_BITS - bit;
+        u32 k;
+
+        if (n > count) n = count;
+
+        if (map_load(mb)) return -1;
+
+        for (k = 0; k < n; k++) {
+            u32 b = bit + k;
+
+            if (val) mapbuf[b >> 3] |= (u8)(1u << (b & 7));
+            else     mapbuf[b >> 3] &= (u8)~(1u << (b & 7));
+        }
+
+        if (dwrite(1 + f_tblocks + mb, 1, mapbuf)) {
+            map_cached = NO_MAP;
+            return -1;
+        }
+
+        start += n;
+        count -= n;
+    }
+
+    return 0;
+}
+
+/* Looks for `count` free blocks in a row inside [from, to).
+   1 = found (start in *out), 0 = not found, -1 = disk error. */
+static int map_scan(u32 from, u32 to, u32 count, u32 *out)
+{
+    u32 b = from, run = 0, rs = 0;
+
+    while (b < to) {
+        u32 mb = b / MAP_BITS;
+        u32 bit = b % MAP_BITS;
+        u32 limit = MAP_BITS - bit;
+        u32a *w = (u32a *)mapbuf;
+
+        if (limit > to - b) limit = to - b;
+
+        if (map_load(mb)) return -1;
+
+        while (limit) {
+            if ((bit & 31u) == 0 && limit >= 32) {
+                u32 v = w[bit >> 5];
+
+                if (v == 0xFFFFFFFFu) {
+                    run = 0;
+                    bit += 32; b += 32; limit -= 32;
+                    continue;
+                }
+
+                if (v == 0) {
+                    if (!run) rs = b;
+                    run += 32;
+
+                    if (run >= count) {
+                        *out = rs;
+                        return 1;
+                    }
+
+                    bit += 32; b += 32; limit -= 32;
+                    continue;
+                }
+            }
+
+            if (mapbuf[bit >> 3] & (1u << (bit & 7))) {
+                run = 0;
+            } else {
+                if (!run) rs = b;
+                run++;
+
+                if (run >= count) {
+                    *out = rs;
+                    return 1;
+                }
+            }
+
+            bit++; b++; limit--;
+        }
+    }
+
+    return 0;
+}
+
+/* Finds a contiguous run. It does not mark the blocks. */
+static int alloc(u32 count, u32 *out)
+{
+    u32 hint = f_hint, end2;
+    int r;
+
+    if (!count) {
+        *out = 0;
+        return 0;
+    }
+
+    if (count > f_total - f_first) return FTFS_ERR_SPACE;
+    if (count > SUPER->free_blocks) return FTFS_ERR_SPACE;
+
+    if (hint < f_first || hint >= f_total) hint = f_first;
+
+    r = map_scan(hint, f_total, count, out);
+    if (r < 0) return FTFS_ERR_DISK;
+
+    if (r == 0 && hint > f_first) {
+        end2 = hint + count - 1;
+        if (end2 > f_total || end2 < hint) end2 = f_total;
+
+        r = map_scan(f_first, end2, count, out);
+        if (r < 0) return FTFS_ERR_DISK;
+    }
+
+    if (r == 0) return FTFS_ERR_SPACE;
+
+    f_hint = *out + count;
+    if (f_hint >= f_total) f_hint = f_first;
+
+    return 0;
+}
+
+/* Marks a run used. */
+static int claim(u32 start, u32 count)
+{
+    if (!count) return 0;
+    if (map_set_range(start, count, 1)) return -1;
+
+    SUPER->free_blocks -= count;
+    return 0;
+}
+
+/* Marks a run free again. Call after the record that owned it is saved. */
+static int release(u32 start, u32 count)
+{
+    if (!count) return 0;
+    if (map_set_range(start, count, 0)) return -1;
+
+    SUPER->free_blocks += count;
+    return super_save();
+}
+
+/* ---------------------------------------------------------
+   Names and records
+   --------------------------------------------------------- */
 
 static int valid_name(const char *name)
 {
@@ -139,13 +386,9 @@ static int valid_path(const char *path)
     return path && n < FTFS_PATH_LEN;
 }
 
-/* ---------------------------------------------------------
-   Metadata and entries
-   --------------------------------------------------------- */
-
-static int record_valid(int i)
+static int record_valid(u32 i)
 {
-    ftfs_record *r = &TABLE[i];
+    ftfs_record *r = &table[i];
 
     if (!r->used) return 1;
 
@@ -154,9 +397,10 @@ static int record_valid(int i)
         return 0;
 
     if (r->parent_id != ROOT_ID) {
-        if (r->parent_id >= MAX_FILES) return 0;
-        if (!TABLE[r->parent_id].used) return 0;
-        if (TABLE[r->parent_id].type != FTFS_TYPE_DIR) return 0;
+        if (r->parent_id >= f_max) return 0;
+        if (r->parent_id == i) return 0;
+        if (!table[r->parent_id].used) return 0;
+        if (table[r->parent_id].type != FTFS_TYPE_DIR) return 0;
     }
 
     if (!valid_name(r->name)) return 0;
@@ -166,24 +410,29 @@ static int record_valid(int i)
     }
 
     if (r->type == FTFS_TYPE_FILE) {
-        if (r->block_count &&
-            ((u32)r->first_block < FIRST_DATA ||
-             (u32)r->first_block + r->block_count > TOTAL_BLOCKS))
+        if (r->block_count) {
+            if (r->first_block < f_first) return 0;
+            if (r->first_block >= f_total) return 0;
+            if (r->block_count > f_total - r->first_block) return 0;
+            if ((u64)r->size > ((u64)r->block_count << 9)) return 0;
+            if (r->size <= (r->block_count - 1u) * BLOCK_SIZE) return 0;
+        } else if (r->size) {
             return 0;
+        }
     }
 
     return 1;
 }
 
-static int find_child(u16 parent, const char *name)
+static int find_child(u32 parent, const char *name)
 {
-    int i;
+    u32 i;
 
-    for (i = 0; i < (int)MAX_FILES; i++) {
-        if (TABLE[i].used &&
-            TABLE[i].parent_id == parent &&
-            seq(TABLE[i].name, name))
-            return i;
+    for (i = 0; i < f_max; i++) {
+        if (table[i].used &&
+            table[i].parent_id == parent &&
+            seq(table[i].name, name))
+            return (int)i;
     }
 
     return -1;
@@ -191,47 +440,66 @@ static int find_child(u16 parent, const char *name)
 
 static int free_slot(void)
 {
-    int i;
+    u32 i;
 
-    for (i = 0; i < (int)MAX_FILES; i++)
-        if (!TABLE[i].used) return i;
+    for (i = 0; i < f_max; i++)
+        if (!table[i].used) return (int)i;
 
     return -1;
 }
 
-static int directory_empty(int id)
+static int directory_empty(u32 id)
 {
-    int i;
+    u32 i;
 
-    for (i = 0; i < (int)MAX_FILES; i++)
-        if (TABLE[i].used && TABLE[i].parent_id == (u16)id)
+    for (i = 0; i < f_max; i++)
+        if (table[i].used && table[i].parent_id == id)
             return 0;
 
     return 1;
 }
 
-static void free_record_blocks(ftfs_record *r)
+static void set_name(ftfs_record *r, const char *leaf)
 {
-    u32 b;
-
-    for (b = 0; b < r->block_count; b++)
-        MAP[(u32)r->first_block + b] = 0;
+    zero((u8 *)r->name, NAME_DISK);
+    copy((u8 *)r->name, (const u8 *)leaf, slen(leaf));
 }
 
-static int alloc(u32 count)
+/* The index-th used child of a directory, or -1.
+   Remembers where it stopped, so listing a directory in order
+   (index 0, 1, 2, ...) costs one pass instead of one pass per entry. */
+static struct {
+    u32 gen, parent, only_files;
+    int index, slot;
+} nc;
+
+static int nth_child(u32 parent, int only_files, int index)
 {
-    u32 start, run;
+    u32 i = 0;
+    int seen = 0;
 
-    if (!count) return (int)FIRST_DATA;
-    if (count > 65535u) return -1;
+    if (nc.gen == gen && nc.parent == parent &&
+        nc.only_files == (u32)only_files && index > nc.index) {
+        i = (u32)nc.slot + 1;
+        seen = nc.index + 1;
+    }
 
-    for (start = FIRST_DATA;
-         start + count <= TOTAL_BLOCKS;
-         start++) {
+    for (; i < f_max; i++) {
+        if (!table[i].used || table[i].parent_id != parent)
+            continue;
 
-        for (run = 0; run < count && !MAP[start + run]; run++) { }
+        if (only_files && table[i].type != FTFS_TYPE_FILE)
+            continue;
 
-        if (run == count) return (int)start;
+        if (seen++ != index) continue;
+
+        nc.gen = gen;
+        nc.parent = parent;
+        nc.only_files = (u32)only_files;
+        nc.index = index;
+        nc.slot = (int)i;
+
+        return (int)i;
     }
 
     return -1;
@@ -244,9 +512,9 @@ static int alloc(u32 count)
 /* Resolve a directory path. Returns ROOT_ID for root. */
 static int resolve_dir(const char *path)
 {
-    char part[NAME_LEN];
+    char part[FTFS_NAME_LEN];
     u32 i = 0, j;
-    u16 current = ROOT_ID;
+    u32 current = ROOT_ID;
     int found;
 
     if (!valid_path(path)) return FTFS_ERR_PATH;
@@ -269,24 +537,24 @@ static int resolve_dir(const char *path)
 
         if (seq(part, "..")) {
             if (current != ROOT_ID)
-                current = TABLE[current].parent_id;
+                current = table[current].parent_id;
             continue;
         }
 
         found = find_child(current, part);
         if (found < 0) return FTFS_ERR_NOTFOUND;
 
-        if (TABLE[found].type != FTFS_TYPE_DIR)
+        if (table[found].type != FTFS_TYPE_DIR)
             return FTFS_ERR_NOTDIR;
 
-        current = (u16)found;
+        current = (u32)found;
     }
 
     return (int)current;
 }
 
 /* Split a path into its parent directory and final name. */
-static int split_path(const char *path, u16 *parent, char *leaf)
+static int split_path(const char *path, u32 *parent, char *leaf)
 {
     char dirs[FTFS_PATH_LEN];
     u32 n, i, last = 0;
@@ -325,14 +593,14 @@ static int split_path(const char *path, u16 *parent, char *leaf)
     p = resolve_dir(dirs);
     if (p < 0) return p;
 
-    *parent = (u16)p;
+    *parent = (u32)p;
     return 0;
 }
 
 static int find_path(const char *path)
 {
-    char leaf[NAME_LEN];
-    u16 parent;
+    char leaf[FTFS_NAME_LEN];
+    u32 parent;
     int r;
 
     r = split_path(path, &parent, leaf);
@@ -345,107 +613,186 @@ static int find_path(const char *path)
 }
 
 /* ---------------------------------------------------------
-   Formatting and migration
+   Layout and formatting
    --------------------------------------------------------- */
 
-static void init_metadata(void)
+static int layout(u32 total, u32 *max_files, u32 *tb, u32 *mb, u32 *first)
 {
-    u32 i;
+    u32 mf;
 
-    zero(disk, sizeof(disk));
+    if (total < MIN_BLOCKS) return -1;
 
-    SUPER->magic = MAGIC;
-    SUPER->version = FTFS_VERSION;
-    SUPER->block_size = BLOCK_SIZE;
-    SUPER->total_blocks = TOTAL_BLOCKS;
-    SUPER->max_files = MAX_FILES;
-    SUPER->files_used = 0;
+    mf = total / 16u;
+    if (mf > FTFS_TABLE_CAP) mf = FTFS_TABLE_CAP;
+    if (mf < 64u) mf = 64u;
+    mf &= ~7u;
 
-    for (i = 0; i < FIRST_DATA; i++)
-        MAP[i] = 1;
-}
+    *max_files = mf;
+    *tb = mf / REC_PER_BLOCK;
+    *mb = (total + MAP_BITS - 1u) / MAP_BITS;
+    *first = 1u + *tb + *mb;
 
-void ftfs_format(void)
-{
-    init_metadata();
-    meta_save();
-}
-
-/* v1 records already have zeroed padding.
-   Convert them into root-level files.
-   Write the table first and the v2 superblock last.
-   If migration fails, v1 can still be mounted and retried. */
-static int migrate_v1(void)
-{
-    int i;
-
-    for (i = 0; i < (int)MAX_FILES; i++) {
-        if (!TABLE[i].used) continue;
-
-        TABLE[i].type = FTFS_TYPE_FILE;
-        TABLE[i].parent_id = ROOT_ID;
-    }
-
-    if (save_table()) return -1;
-
-    SUPER->version = FTFS_VERSION;
-
-    if (dwrite(0, 1, disk)) return -1;
+    if (*first + 8u > total) return -1;
 
     return 0;
 }
 
-static int mount_at(int ch, int sl, u32 base)
+/* Writes an empty filesystem. Touches no global state.
+   The superblock is written last, so a half-formatted disk is not mistaken
+   for a good one. */
+static int format_dev(int ch, int sl, u32 base, u32 total,
+                      void (*cb)(int pct))
 {
+    u8 sec[BLOCK_SIZE] __attribute__((aligned(4)));
+    u32 mf, tb, mb, first, b, i, k, step = 0;
+
+    if (layout(total, &mf, &tb, &mb, &first)) return FTFS_ERR_SPACE;
+
+    for (b = 1; b <= first; b++) {
+        u32 blk = (b == first) ? 0 : b;
+
+        zero(sec, BLOCK_SIZE);
+
+        if (blk == 0) {
+            ftfs_super *sb = (ftfs_super *)sec;
+
+            sb->magic = MAGIC;
+            sb->version = FTFS_VERSION;
+            sb->block_size = BLOCK_SIZE;
+            sb->total_blocks = total;
+            sb->max_files = mf;
+            sb->files_used = 0;
+            sb->table_blocks = tb;
+            sb->map_blocks = mb;
+            sb->first_data = first;
+            sb->free_blocks = total - first;
+        } else if (blk > tb) {
+            u32 first_bit = (blk - 1u - tb) * MAP_BITS;
+
+            if (first_bit + MAP_BITS <= first) {
+                for (i = 0; i < BLOCK_SIZE; i++) sec[i] = 0xFF;
+            } else if (first_bit >= first &&
+                       first_bit + MAP_BITS <= total) {
+                /* all free: already zero */
+            } else {
+                for (i = 0; i < BLOCK_SIZE; i++) {
+                    u8 v = 0;
+
+                    for (k = 0; k < 8; k++) {
+                        u32 n = first_bit + i * 8u + k;
+
+                        if (n < first || n >= total)
+                            v |= (u8)(1u << k);
+                    }
+
+                    sec[i] = v;
+                }
+            }
+        }
+
+        ata_select2(ch, sl);
+
+        if (ata_write(base + blk, 1, sec))
+            return FTFS_ERR_DISK;
+
+        if (cb && (((++step) % 8) == 0 || b == first))
+            cb((int)(step * 100u / first));
+    }
+
+    return 0;
+}
+
+static int mount_at(int ch, int sl, u32 base, u32 dev)
+{
+    u32 i, used = 0, total;
+
     f_ch = ch;
     f_sl = sl;
     f_base = base;
+    f_dev = dev;
     f_mounted = 0;
+    f_total = 0;
+    map_cached = NO_MAP;
 
-    if (dread(0, FIRST_DATA, disk)) return 0;
+    ata_select2(ch, sl);
+
+    if (ata_read(base, 1, sb_raw)) return 0;
 
     if (SUPER->magic != MAGIC ||
-        SUPER->block_size != BLOCK_SIZE ||
-        SUPER->total_blocks != TOTAL_BLOCKS ||
-        SUPER->max_files != MAX_FILES)
+        SUPER->version != FTFS_VERSION ||
+        SUPER->block_size != BLOCK_SIZE)
         return 0;
 
-    if (SUPER->version != 1 &&
-        SUPER->version != FTFS_VERSION)
+    total = SUPER->total_blocks;
+
+    if (total < MIN_BLOCKS) return 0;
+    if (dev && (base >= dev || total > dev - base)) return 0;
+
+    if (SUPER->max_files < 8 ||
+        SUPER->max_files > FTFS_TABLE_CAP ||
+        (SUPER->max_files & 7u))
         return 0;
 
-    /* Validate before migration. */
-    if (SUPER->version == 1) {
-        int i;
+    if (SUPER->table_blocks != SUPER->max_files / REC_PER_BLOCK) return 0;
+    if (SUPER->map_blocks != (total + MAP_BITS - 1u) / MAP_BITS) return 0;
+    if (SUPER->first_data != 1u + SUPER->table_blocks + SUPER->map_blocks) return 0;
+    if (SUPER->first_data >= total) return 0;
+    if (SUPER->free_blocks > total - SUPER->first_data) return 0;
+    if (SUPER->files_used > SUPER->max_files) return 0;
 
-        for (i = 0; i < (int)MAX_FILES; i++) {
-            if (TABLE[i].used &&
-                !valid_name(TABLE[i].name))
-                return 0;
-        }
+    f_total = total;
+    f_max = SUPER->max_files;
+    f_tblocks = SUPER->table_blocks;
+    f_mblocks = SUPER->map_blocks;
+    f_first = SUPER->first_data;
 
-        if (migrate_v1()) return 0;
+    zero((u8 *)table, f_max * (u32)sizeof(ftfs_record));
+    zero(tdirty, sizeof(tdirty));
 
-        /* The version was changed on disk; update RAM too. */
-        SUPER->version = FTFS_VERSION;
+    if (dread(1, f_tblocks, table)) {
+        f_total = 0;
+        return 0;
     }
 
-    if (SUPER->files_used > MAX_FILES) return 0;
-
-    {
-        int i;
-        u32 used = 0;
-
-        for (i = 0; i < (int)MAX_FILES; i++) {
-            if (!record_valid(i)) return 0;
-            if (TABLE[i].used) used++;
+    for (i = 0; i < f_max; i++) {
+        if (!record_valid(i)) {
+            f_total = 0;
+            return 0;
         }
 
-        if (used != SUPER->files_used) return 0;
+        if (table[i].used) used++;
     }
+
+    if (used != SUPER->files_used) {
+        f_total = 0;
+        return 0;
+    }
+
+    f_hint = f_first;
+    gen++;
+    nc.gen = 0;
 
     f_mounted = 1;
     return 1;
+}
+
+/* Formats the device that is currently selected, full size, then mounts it. */
+static int format_current(void)
+{
+    u32 total;
+
+    if (f_dev <= f_base) return -1;
+
+    total = f_dev - f_base;
+
+    if (format_dev(f_ch, f_sl, f_base, total, 0)) return -1;
+
+    return mount_at(f_ch, f_sl, f_base, f_dev) ? 0 : -1;
+}
+
+void ftfs_format(void)
+{
+    format_current();
 }
 
 int ftfs_init(void)
@@ -458,20 +805,20 @@ int ftfs_init(void)
     ata_select2(0, 0);
 
     if (ata_init() == 0 &&
-        mount_at(0, 0, FTFS_INSTALL_BASE))
+        mount_at(0, 0, FTFS_INSTALL_BASE, ata_sector_count()))
         return 1;
 
     ata_select2(0, 1);
 
     if (ata_init() != 0) return 0;
 
-    if (mount_at(0, 1, 0)) return 1;
+    if (mount_at(0, 1, 0, ata_sector_count())) return 1;
 
-    f_ch = 0;
-    f_sl = 1;
-    f_base = 0;
+    /* mount_at left the device fields pointing at the second drive. */
+    f_total = 0;
 
-    if (dread(0, 1, sec)) return 0;
+    ata_select2(0, 1);
+    if (ata_read(0, 1, sec)) return 0;
 
     for (i = 0; i < BLOCK_SIZE; i++)
         nz |= sec[i];
@@ -479,8 +826,7 @@ int ftfs_init(void)
     /* Never automatically format a nonblank unknown disk. */
     if (nz) return 0;
 
-    ftfs_format();
-    f_mounted = 1;
+    if (format_current()) return 0;
 
     return 2;
 }
@@ -499,50 +845,28 @@ int ftfs_device(int *channel, int *slave, u32 *base)
 int ftfs_probe(int ch, int sl, u32 base)
 {
     u8 sec[BLOCK_SIZE] __attribute__((aligned(4)));
+    ftfs_super *sb = (ftfs_super *)sec;
 
     ata_select2(ch, sl);
 
     if (ata_read(base, 1, sec)) return 0;
 
-    return ((ftfs_super *)sec)->magic == MAGIC;
+    return sb->magic == MAGIC && sb->version == FTFS_VERSION;
 }
 
 int ftfs_format_disk(int ch, int sl, u32 base,
                      void (*cb)(int pct))
 {
-    u8 sec[BLOCK_SIZE] __attribute__((aligned(4)));
-    u32 b, i;
+    u32 dev;
 
-    for (b = 0; b < FIRST_DATA; b++) {
-        zero(sec, BLOCK_SIZE);
+    ata_select2(ch, sl);
 
-        if (b == 0) {
-            ftfs_super *sb = (ftfs_super *)sec;
+    if (ata_init() != 0) return FTFS_ERR_DISK;
 
-            sb->magic = MAGIC;
-            sb->version = FTFS_VERSION;
-            sb->block_size = BLOCK_SIZE;
-            sb->total_blocks = TOTAL_BLOCKS;
-            sb->max_files = MAX_FILES;
-            sb->files_used = 0;
-        } else if (b >= 1 + TABLE_BLOCKS) {
-            u32 m = b - (1 + TABLE_BLOCKS);
+    dev = ata_sector_count();
+    if (dev <= base) return FTFS_ERR_DISK;
 
-            for (i = 0; i < BLOCK_SIZE; i++)
-                sec[i] =
-                    (m * BLOCK_SIZE + i < FIRST_DATA) ? 1 : 0;
-        }
-
-        ata_select2(ch, sl);
-
-        if (ata_write(base + b, 1, sec))
-            return FTFS_ERR_DISK;
-
-        if (cb && ((b % 8) == 7 || b == FIRST_DATA - 1))
-            cb((int)((b + 1) * 100 / FIRST_DATA));
-    }
-
-    return 0;
+    return format_dev(ch, sl, base, dev - base, cb);
 }
 
 /* ---------------------------------------------------------
@@ -551,8 +875,8 @@ int ftfs_format_disk(int ch, int sl, u32 base,
 
 int ftfs_mkdir(const char *path)
 {
-    char leaf[NAME_LEN];
-    u16 parent;
+    char leaf[FTFS_NAME_LEN];
+    u32 parent;
     int slot, r;
 
     if (!f_mounted) return FTFS_ERR_DISK;
@@ -566,14 +890,16 @@ int ftfs_mkdir(const char *path)
     slot = free_slot();
     if (slot < 0) return FTFS_ERR_FULL;
 
-    zero((u8 *)&TABLE[slot], sizeof(ftfs_record));
+    zero((u8 *)&table[slot], sizeof(ftfs_record));
 
-    copy((u8 *)TABLE[slot].name, (const u8 *)leaf, slen(leaf) + 1);
+    set_name(&table[slot], leaf);
 
-    TABLE[slot].used = 1;
-    TABLE[slot].type = FTFS_TYPE_DIR;
-    TABLE[slot].parent_id = parent;
+    table[slot].used = 1;
+    table[slot].type = FTFS_TYPE_DIR;
+    table[slot].parent_id = parent;
+    table[slot].modified = now();
 
+    rec_touch((u32)slot);
     SUPER->files_used++;
 
     if (meta_save()) return FTFS_ERR_DISK;
@@ -590,13 +916,14 @@ int ftfs_rmdir(const char *path)
     i = find_path(path);
     if (i < 0) return i;
 
-    if (TABLE[i].type != FTFS_TYPE_DIR)
+    if (table[i].type != FTFS_TYPE_DIR)
         return FTFS_ERR_NOTDIR;
 
-    if (!directory_empty(i))
+    if (!directory_empty((u32)i))
         return FTFS_ERR_NOTEMPTY;
 
-    zero((u8 *)&TABLE[i], sizeof(ftfs_record));
+    zero((u8 *)&table[i], sizeof(ftfs_record));
+    rec_touch((u32)i);
     SUPER->files_used--;
 
     if (meta_save()) return FTFS_ERR_DISK;
@@ -619,11 +946,11 @@ int ftfs_read_path(const char *path, u8 *out, u32 max)
     i = find_path(path);
     if (i < 0) return i;
 
-    if (TABLE[i].type != FTFS_TYPE_FILE)
+    if (table[i].type != FTFS_TYPE_FILE)
         return FTFS_ERR_ISDIR;
 
-    n = TABLE[i].size < max ? TABLE[i].size : max;
-    first = TABLE[i].first_block;
+    n = table[i].size < max ? table[i].size : max;
+    first = table[i].first_block;
 
     full = n / BLOCK_SIZE;
     rem = n % BLOCK_SIZE;
@@ -646,14 +973,14 @@ int ftfs_read(const char *name, u8 *out, u32 max)
     return ftfs_read_path(name, out, max);
 }
 
-/* Writes new data before replacing the old record.
-   The old file remains allocated until the new data is ready. */
+/* Writes the new data first, then replaces the record, then frees the old
+   blocks. A crash can leak blocks but never lose the old copy early. */
 int ftfs_write_path(const char *path, const u8 *data, u32 len)
 {
-    char leaf[NAME_LEN];
-    u16 parent;
-    u32 blocks, b, full, rem;
-    int r, slot, start, old = -1;
+    char leaf[FTFS_NAME_LEN];
+    u32 parent, blocks, full, rem, start = 0;
+    u32 old_first = 0, old_count = 0;
+    int r, slot, old;
 
     if (!f_mounted) return FTFS_ERR_DISK;
     if (len && !data) return FTFS_ERR_PATH;
@@ -663,54 +990,57 @@ int ftfs_write_path(const char *path, const u8 *data, u32 len)
 
     old = find_child(parent, leaf);
 
-    if (old >= 0 && TABLE[old].type != FTFS_TYPE_FILE)
+    if (old >= 0 && table[old].type != FTFS_TYPE_FILE)
         return FTFS_ERR_ISDIR;
 
     slot = old >= 0 ? old : free_slot();
     if (slot < 0) return FTFS_ERR_FULL;
 
-    blocks = (len + BLOCK_SIZE - 1) / BLOCK_SIZE;
-    if (blocks > 65535u) return FTFS_ERR_RANGE;
-
-    start = alloc(blocks);
-    if (start < 0) return FTFS_ERR_SPACE;
+    blocks = blocks_for(len);
+    r = alloc(blocks, &start);
+    if (r) return r;
 
     full = len / BLOCK_SIZE;
     rem = len % BLOCK_SIZE;
 
-    if (full && dwrite((u32)start, full, data))
+    if (full && dwrite(start, full, data))
         return FTFS_ERR_DISK;
 
     if (rem) {
         copy(io_buffer, data + full * BLOCK_SIZE, rem);
         zero(io_buffer + rem, BLOCK_SIZE - rem);
 
-        if (dwrite((u32)start + full, 1, io_buffer))
+        if (dwrite(start + full, 1, io_buffer))
             return FTFS_ERR_DISK;
     }
 
-    /* Remember old blocks until the replacement data is written. */
-    if (old >= 0)
-        free_record_blocks(&TABLE[old]);
+    if (claim(start, blocks)) return FTFS_ERR_DISK;
 
-    zero((u8 *)&TABLE[slot], sizeof(ftfs_record));
+    if (old >= 0) {
+        old_first = table[old].first_block;
+        old_count = table[old].block_count;
+    }
 
-    copy((u8 *)TABLE[slot].name, (const u8 *)leaf, slen(leaf) + 1);
+    zero((u8 *)&table[slot], sizeof(ftfs_record));
 
-    TABLE[slot].size = len;
-    TABLE[slot].first_block = blocks ? (u16)start : 0;
-    TABLE[slot].block_count = (u16)blocks;
-    TABLE[slot].used = 1;
-    TABLE[slot].type = FTFS_TYPE_FILE;
-    TABLE[slot].parent_id = parent;
+    set_name(&table[slot], leaf);
 
-    for (b = 0; b < blocks; b++)
-        MAP[(u32)start + b] = 1;
+    table[slot].size = len;
+    table[slot].first_block = blocks ? start : 0;
+    table[slot].block_count = blocks;
+    table[slot].used = 1;
+    table[slot].type = FTFS_TYPE_FILE;
+    table[slot].parent_id = parent;
+    table[slot].modified = now();
+
+    rec_touch((u32)slot);
 
     if (old < 0)
         SUPER->files_used++;
 
     if (meta_save()) return FTFS_ERR_DISK;
+
+    if (release(old_first, old_count)) return FTFS_ERR_DISK;
 
     return 0;
 }
@@ -723,21 +1053,27 @@ int ftfs_write(const char *name, const u8 *data, u32 len)
 int ftfs_delete_path(const char *path)
 {
     int i;
+    u32 first, count;
 
     if (!f_mounted) return FTFS_ERR_DISK;
 
     i = find_path(path);
     if (i < 0) return i;
 
-    if (TABLE[i].type == FTFS_TYPE_DIR)
+    if (table[i].type == FTFS_TYPE_DIR)
         return FTFS_ERR_ISDIR;
 
-    free_record_blocks(&TABLE[i]);
-    zero((u8 *)&TABLE[i], sizeof(ftfs_record));
+    first = table[i].first_block;
+    count = table[i].block_count;
+
+    zero((u8 *)&table[i], sizeof(ftfs_record));
+    rec_touch((u32)i);
 
     SUPER->files_used--;
 
     if (meta_save()) return FTFS_ERR_DISK;
+
+    if (release(first, count)) return FTFS_ERR_DISK;
 
     return 0;
 }
@@ -754,7 +1090,7 @@ int ftfs_delete(const char *name)
 int ftfs_entry_ex(const char *dir_path, int index,
                   char *name, u32 *size, int *is_dir)
 {
-    int parent, i, seen = 0;
+    int parent, i;
 
     if (!f_mounted) return FTFS_ERR_DISK;
     if (!name || !size || !is_dir || index < 0)
@@ -763,88 +1099,97 @@ int ftfs_entry_ex(const char *dir_path, int index,
     parent = resolve_dir(dir_path);
     if (parent < 0) return parent;
 
-    for (i = 0; i < (int)MAX_FILES; i++) {
-        if (!TABLE[i].used ||
-            TABLE[i].parent_id != (u16)parent)
-            continue;
+    i = nth_child((u32)parent, 0, index);
+    if (i < 0) return FTFS_ERR_NOTFOUND;
 
-        if (seen++ != index) continue;
+    copy((u8 *)name, (const u8 *)table[i].name, NAME_LEN);
+    *size = table[i].size;
+    *is_dir = table[i].type == FTFS_TYPE_DIR;
 
-        copy((u8 *)name, (const u8 *)TABLE[i].name, NAME_LEN);
-        *size = TABLE[i].size;
-        *is_dir = TABLE[i].type == FTFS_TYPE_DIR;
-
-        return 0;
-    }
-
-    return FTFS_ERR_NOTFOUND;
+    return 0;
 }
 
 /* Backwards-compatible root file listing. */
 int ftfs_entry(int index, char *name, u32 *size)
 {
-    int i, seen = 0;
+    int i;
 
     if (!f_mounted || !name || !size || index < 0)
         return -1;
 
-    for (i = 0; i < (int)MAX_FILES; i++) {
-        if (!TABLE[i].used ||
-            TABLE[i].parent_id != ROOT_ID ||
-            TABLE[i].type != FTFS_TYPE_FILE)
-            continue;
+    i = nth_child(ROOT_ID, 1, index);
+    if (i < 0) return -1;
 
-        if (seen++ != index) continue;
+    copy((u8 *)name, (const u8 *)table[i].name, NAME_LEN);
+    *size = table[i].size;
 
-        copy((u8 *)name, (const u8 *)TABLE[i].name, NAME_LEN);
-        *size = TABLE[i].size;
-
-        return 0;
-    }
-
-    return -1;
+    return 0;
 }
 
 int ftfs_stat(const char *path, u32 *size, int *is_dir)
 {
     int i;
 
+    if (!f_mounted) return FTFS_ERR_DISK;
     if (!size || !is_dir) return FTFS_ERR_PATH;
 
     i = find_path(path);
     if (i < 0) return i;
 
-    *size = TABLE[i].size;
-    *is_dir = TABLE[i].type == FTFS_TYPE_DIR;
+    *size = table[i].size;
+    *is_dir = table[i].type == FTFS_TYPE_DIR;
+
+    return 0;
+}
+
+int ftfs_mtime(const char *path, u64 *modified)
+{
+    int i;
+
+    if (!f_mounted) return FTFS_ERR_DISK;
+    if (!modified) return FTFS_ERR_PATH;
+
+    i = find_path(path);
+    if (i < 0) return i;
+
+    *modified = table[i].modified;
 
     return 0;
 }
 
 u32 ftfs_free_blocks(void)
 {
-    u32 b, n = 0;
+    if (!f_mounted) return 0;
+    return SUPER->free_blocks;
+}
 
+u32 ftfs_total_blocks(void)
+{
+    if (!f_mounted) return 0;
+    return f_total - f_first;
+}
+
+int ftfs_info(u32 *max_files, u32 *files_used)
+{
     if (!f_mounted) return 0;
 
-    for (b = FIRST_DATA; b < TOTAL_BLOCKS; b++)
-        if (!MAP[b]) n++;
+    if (max_files) *max_files = f_max;
+    if (files_used) *files_used = SUPER->files_used;
 
-    return n;
+    return 1;
 }
 
 /* ---------------------------------------------------------
    Rename and move
    --------------------------------------------------------- */
 
-static int is_descendant(int possible_child, int ancestor)
+static int is_descendant(u32 possible_child, u32 ancestor)
 {
-    int p, limit = 0;
+    u32 p = possible_child, limit = 0;
 
-    p = possible_child;
-
-    while (p != (int)ROOT_ID && limit++ < (int)MAX_FILES) {
+    while (p != ROOT_ID && limit++ < f_max) {
         if (p == ancestor) return 1;
-        p = TABLE[p].parent_id;
+        p = table[p].parent_id;
     }
 
     return 0;
@@ -852,8 +1197,8 @@ static int is_descendant(int possible_child, int ancestor)
 
 int ftfs_rename(const char *old_path, const char *new_path)
 {
-    char leaf[NAME_LEN];
-    u16 parent;
+    char leaf[FTFS_NAME_LEN];
+    u32 parent;
     int old, r, collision;
 
     if (!f_mounted) return FTFS_ERR_DISK;
@@ -864,7 +1209,7 @@ int ftfs_rename(const char *old_path, const char *new_path)
     r = split_path(new_path, &parent, leaf);
     if (r < 0) return r;
 
-    if (parent != TABLE[old].parent_id)
+    if (parent != table[old].parent_id)
         return FTFS_ERR_PATH;
 
     collision = find_child(parent, leaf);
@@ -872,18 +1217,18 @@ int ftfs_rename(const char *old_path, const char *new_path)
     if (collision >= 0 && collision != old)
         return FTFS_ERR_EXISTS;
 
-    zero((u8 *)TABLE[old].name, NAME_LEN);
-    copy((u8 *)TABLE[old].name, (const u8 *)leaf, slen(leaf) + 1);
+    set_name(&table[old], leaf);
+    rec_touch((u32)old);
 
-    if (save_table()) return FTFS_ERR_DISK;
+    if (table_flush()) return FTFS_ERR_DISK;
 
     return 0;
 }
 
 int ftfs_move(const char *old_path, const char *new_path)
 {
-    char leaf[NAME_LEN];
-    u16 parent;
+    char leaf[FTFS_NAME_LEN];
+    u32 parent;
     int old, r, collision;
 
     if (!f_mounted) return FTFS_ERR_DISK;
@@ -899,17 +1244,16 @@ int ftfs_move(const char *old_path, const char *new_path)
     if (collision >= 0 && collision != old)
         return FTFS_ERR_EXISTS;
 
-    if (TABLE[old].type == FTFS_TYPE_DIR &&
+    if (table[old].type == FTFS_TYPE_DIR &&
         parent != ROOT_ID &&
-        is_descendant(parent, old))
+        is_descendant(parent, (u32)old))
         return FTFS_ERR_PATH;
 
-    zero((u8 *)TABLE[old].name, NAME_LEN);
-    copy((u8 *)TABLE[old].name, (const u8 *)leaf, slen(leaf) + 1);
+    set_name(&table[old], leaf);
+    table[old].parent_id = parent;
+    rec_touch((u32)old);
 
-    TABLE[old].parent_id = parent;
-
-    if (save_table()) return FTFS_ERR_DISK;
+    if (table_flush()) return FTFS_ERR_DISK;
 
     return 0;
 }
@@ -920,17 +1264,16 @@ int ftfs_move(const char *old_path, const char *new_path)
 
 int ftfs_copy(const char *source, const char *destination)
 {
-    char leaf[NAME_LEN];
-    u16 parent;
-    u32 b, blocks;
-    int src, slot, start, r;
+    char leaf[FTFS_NAME_LEN];
+    u32 parent, b, blocks, n, start = 0;
+    int src, slot, r;
 
     if (!f_mounted) return FTFS_ERR_DISK;
 
     src = find_path(source);
     if (src < 0) return src;
 
-    if (TABLE[src].type != FTFS_TYPE_FILE)
+    if (table[src].type != FTFS_TYPE_FILE)
         return FTFS_ERR_ISDIR;
 
     r = split_path(destination, &parent, leaf);
@@ -942,33 +1285,37 @@ int ftfs_copy(const char *source, const char *destination)
     slot = free_slot();
     if (slot < 0) return FTFS_ERR_FULL;
 
-    blocks = TABLE[src].block_count;
+    blocks = table[src].block_count;
 
-    start = alloc(blocks);
-    if (start < 0) return FTFS_ERR_SPACE;
+    r = alloc(blocks, &start);
+    if (r) return r;
 
-    for (b = 0; b < blocks; b++) {
-        if (dread((u32)TABLE[src].first_block + b, 1, io_buffer))
+    for (b = 0; b < blocks; b += n) {
+        n = blocks - b;
+        if (n > CHUNK_BLOCKS) n = CHUNK_BLOCKS;
+
+        if (dread(table[src].first_block + b, n, chunk))
             return FTFS_ERR_DISK;
 
-        if (dwrite((u32)start + b, 1, io_buffer))
+        if (dwrite(start + b, n, chunk))
             return FTFS_ERR_DISK;
     }
 
-    zero((u8 *)&TABLE[slot], sizeof(ftfs_record));
+    if (claim(start, blocks)) return FTFS_ERR_DISK;
 
-    copy((u8 *)TABLE[slot].name, (const u8 *)leaf, slen(leaf) + 1);
+    zero((u8 *)&table[slot], sizeof(ftfs_record));
 
-    TABLE[slot].size = TABLE[src].size;
-    TABLE[slot].first_block = blocks ? (u16)start : 0;
-    TABLE[slot].block_count = (u16)blocks;
-    TABLE[slot].used = 1;
-    TABLE[slot].type = FTFS_TYPE_FILE;
-    TABLE[slot].parent_id = parent;
+    set_name(&table[slot], leaf);
 
-    for (b = 0; b < blocks; b++)
-        MAP[(u32)start + b] = 1;
+    table[slot].size = table[src].size;
+    table[slot].first_block = blocks ? start : 0;
+    table[slot].block_count = blocks;
+    table[slot].used = 1;
+    table[slot].type = FTFS_TYPE_FILE;
+    table[slot].parent_id = parent;
+    table[slot].modified = now();
 
+    rec_touch((u32)slot);
     SUPER->files_used++;
 
     if (meta_save()) return FTFS_ERR_DISK;
@@ -980,78 +1327,94 @@ int ftfs_copy(const char *source, const char *destination)
    Truncate
    --------------------------------------------------------- */
 
-/* Rebuilds the file into a new allocation.
-   This supports both shrinking and growing. */
+/* Shrinking happens in place: the tail blocks are freed and the unused part
+   of the last block is zeroed. Growing rebuilds the file in a new run, with
+   zeros in the new bytes. */
 int ftfs_truncate(const char *path, u32 new_size)
 {
-    int i, start;
-    u32 old_blocks, new_blocks, b;
-    u32 old_size, copy_bytes;
+    int i, r;
+    u32 old_blocks, new_blocks, old_size, old_first, b, n, start = 0;
 
     if (!f_mounted) return FTFS_ERR_DISK;
 
     i = find_path(path);
     if (i < 0) return i;
 
-    if (TABLE[i].type != FTFS_TYPE_FILE)
+    if (table[i].type != FTFS_TYPE_FILE)
         return FTFS_ERR_ISDIR;
 
-    new_blocks = (new_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
-
-    if (new_blocks > 65535u)
-        return FTFS_ERR_RANGE;
-
-    old_blocks = TABLE[i].block_count;
-    old_size = TABLE[i].size;
-
+    old_size = table[i].size;
     if (new_size == old_size) return 0;
 
-    start = alloc(new_blocks);
-    if (start < 0) return FTFS_ERR_SPACE;
+    old_blocks = table[i].block_count;
+    old_first = table[i].first_block;
+    new_blocks = blocks_for(new_size);
 
-    copy_bytes = old_size < new_size ? old_size : new_size;
+    if (new_blocks <= old_blocks) {
+        u32 tail_first = old_first + new_blocks;
+        u32 tail_count = old_blocks - new_blocks;
+        u32 keep = new_size % BLOCK_SIZE;
 
-    for (b = 0; b < new_blocks; b++) {
-        u32 block_start = b * BLOCK_SIZE;
-        u32 remaining = 0;
+        if (new_size < old_size && new_blocks && keep) {
+            if (dread(old_first + new_blocks - 1, 1, io_buffer))
+                return FTFS_ERR_DISK;
 
-        zero(io_buffer, BLOCK_SIZE);
+            zero(io_buffer + keep, BLOCK_SIZE - keep);
 
-        if (block_start < copy_bytes) {
-            remaining = copy_bytes - block_start;
-            if (remaining > BLOCK_SIZE)
-                remaining = BLOCK_SIZE;
-
-            if (b < old_blocks) {
-                if (dread((u32)TABLE[i].first_block + b,
-                          1, io_buffer))
-                    return FTFS_ERR_DISK;
-            }
+            if (dwrite(old_first + new_blocks - 1, 1, io_buffer))
+                return FTFS_ERR_DISK;
         }
 
-        /* Ensure newly extended bytes are zero. */
-        if (block_start + BLOCK_SIZE > old_size &&
-            block_start < new_size) {
-            u32 zero_from = old_size > block_start
-                ? old_size - block_start : 0;
+        table[i].size = new_size;
+        table[i].block_count = new_blocks;
+        if (!new_blocks) table[i].first_block = 0;
+        table[i].modified = now();
 
-            zero(io_buffer + zero_from, BLOCK_SIZE - zero_from);
-        }
+        rec_touch((u32)i);
 
-        if (dwrite((u32)start + b, 1, io_buffer))
+        if (meta_save()) return FTFS_ERR_DISK;
+
+        if (release(tail_first, tail_count)) return FTFS_ERR_DISK;
+
+        return 0;
+    }
+
+    r = alloc(new_blocks, &start);
+    if (r) return r;
+
+    for (b = 0; b < old_blocks; b += n) {
+        n = old_blocks - b;
+        if (n > CHUNK_BLOCKS) n = CHUNK_BLOCKS;
+
+        if (dread(old_first + b, n, chunk))
+            return FTFS_ERR_DISK;
+
+        if (dwrite(start + b, n, chunk))
             return FTFS_ERR_DISK;
     }
 
-    free_record_blocks(&TABLE[i]);
+    zero(chunk, sizeof(chunk));
 
-    TABLE[i].size = new_size;
-    TABLE[i].first_block = new_blocks ? (u16)start : 0;
-    TABLE[i].block_count = (u16)new_blocks;
+    for (b = old_blocks; b < new_blocks; b += n) {
+        n = new_blocks - b;
+        if (n > CHUNK_BLOCKS) n = CHUNK_BLOCKS;
 
-    for (b = 0; b < new_blocks; b++)
-        MAP[(u32)start + b] = 1;
+        if (dwrite(start + b, n, chunk))
+            return FTFS_ERR_DISK;
+    }
+
+    if (claim(start, new_blocks)) return FTFS_ERR_DISK;
+
+    table[i].size = new_size;
+    table[i].first_block = start;
+    table[i].block_count = new_blocks;
+    table[i].modified = now();
+
+    rec_touch((u32)i);
 
     if (meta_save()) return FTFS_ERR_DISK;
+
+    if (release(old_first, old_blocks)) return FTFS_ERR_DISK;
 
     return 0;
 }
