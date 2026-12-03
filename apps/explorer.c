@@ -545,6 +545,7 @@ void explorer_draw(int x, int y, int w, int h)
 
     /* Footer and inline prompt. */
     if (prompt_mode != PROMPT_NONE) {
+        gfx_text(lx, y + h - 50, status, 0x536B82);
         gfx_rect(lx, y + h - 32, lw, 22, 0xFFFFFF);
         gfx_frame(lx, y + h - 32, lw, 22, 0x6B9BC8);
         gfx_text(lx + 6, y + h - 29, prompt, 0x14283E);
@@ -578,6 +579,8 @@ int explorer_click(int mx, int my, int x, int y, int w, int h)
         }
         return 1;
     }
+
+    if (prompt_mode != PROMPT_NONE) return 1;
 
     layout(x, y, w, h, &lx, &by, &py, &hy, &ly, &lw, &lh);
     track_h = visible * ROW_H;
