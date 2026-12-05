@@ -51,6 +51,11 @@ typedef unsigned long long u64;
 void ftfs_format(void);
 int  ftfs_init(void);
 
+/* Optional: register a function that prints one diagnostic line
+   (for example into klog). ftfs_init then reports which drives it
+   found and why a mount did or did not happen. */
+void ftfs_set_log(void (*fn)(const char *msg));
+
 int  ftfs_write(const char *name, const u8 *data, u32 len);
 int  ftfs_read(const char *name, u8 *out, u32 max);
 int  ftfs_delete(const char *name);

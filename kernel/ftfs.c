@@ -795,6 +795,45 @@ void ftfs_format(void)
     format_current();
 }
 
+/* Optional boot diagnostics. The kernel registers a function that
+   prints one line (for example into klog); without it ftfs_init is
+   silent, as before. */
+static void (*f_log)(const char *msg);
+
+void ftfs_set_log(void (*fn)(const char *msg))
+{
+    f_log = fn;
+}
+
+/* Logs `text`, followed by the decimal number n when have_num is set. */
+static void log_msg(const char *text, int have_num, u32 n)
+{
+    char buf[96];
+    char tmp[11];
+    u32 i = 0, d = 0;
+
+    if (!f_log) return;
+
+    while (text[i] && i < 80) {
+        buf[i] = text[i];
+        i++;
+    }
+
+    if (have_num) {
+        if (n == 0) tmp[d++] = '0';
+
+        while (n && d < 10) {
+            tmp[d++] = (char)('0' + n % 10u);
+            n /= 10u;
+        }
+
+        while (d) buf[i++] = tmp[--d];
+    }
+
+    buf[i] = 0;
+    f_log(buf);
+}
+
 int ftfs_init(void)
 {
     u8 sec[BLOCK_SIZE] __attribute__((aligned(4)));
@@ -802,32 +841,61 @@ int ftfs_init(void)
 
     f_mounted = 0;
 
+    /* 1. Installed disk: primary master, filesystem at the install base. */
     ata_select2(0, 0);
 
-    if (ata_init() == 0 &&
-        mount_at(0, 0, FTFS_INSTALL_BASE, ata_sector_count()))
-        return 1;
+    if (ata_init() == 0) {
+        log_msg("ftfs: primary master found, sectors ", 1, ata_sector_count());
 
+        if (mount_at(0, 0, FTFS_INSTALL_BASE, ata_sector_count())) {
+            log_msg("ftfs: mounted installed disk on primary master", 0, 0);
+            return 1;
+        }
+
+        log_msg("ftfs: no FTFS on primary master at sector ", 1, FTFS_INSTALL_BASE);
+    } else {
+        log_msg("ftfs: no primary master (ata_init failed)", 0, 0);
+    }
+
+    /* 2. Data disk: primary slave, filesystem at sector 0. */
     ata_select2(0, 1);
 
-    if (ata_init() != 0) return 0;
+    if (ata_init() != 0) {
+        log_msg("ftfs: no primary slave (ata_init failed)", 0, 0);
+        return 0;
+    }
 
-    if (mount_at(0, 1, 0, ata_sector_count())) return 1;
+    log_msg("ftfs: primary slave found, sectors ", 1, ata_sector_count());
+
+    if (mount_at(0, 1, 0, ata_sector_count())) {
+        log_msg("ftfs: mounted data disk on primary slave", 0, 0);
+        return 1;
+    }
 
     /* mount_at left the device fields pointing at the second drive. */
     f_total = 0;
 
     ata_select2(0, 1);
-    if (ata_read(0, 1, sec)) return 0;
+    if (ata_read(0, 1, sec)) {
+        log_msg("ftfs: cannot read sector 0 of primary slave", 0, 0);
+        return 0;
+    }
 
     for (i = 0; i < BLOCK_SIZE; i++)
         nz |= sec[i];
 
     /* Never automatically format a nonblank unknown disk. */
-    if (nz) return 0;
+    if (nz) {
+        log_msg("ftfs: primary slave is not blank and not FTFS, not formatting", 0, 0);
+        return 0;
+    }
 
-    if (format_current()) return 0;
+    if (format_current()) {
+        log_msg("ftfs: formatting the blank primary slave failed", 0, 0);
+        return 0;
+    }
 
+    log_msg("ftfs: formatted blank primary slave", 0, 0);
     return 2;
 }
 

@@ -30,6 +30,7 @@
 #include "img.h"
 #include "piston.h"
 #include "payload.h"
+#include "gfx/3d/y3d_demo.h"
 
 #define VGA_W 80
 #define VGA_H 25
@@ -385,7 +386,7 @@ static void fetch(void)
     kputs("              OS: ");
 
     color = 0x07;
-    kputs("YellowFin OS 0.4 Beta 1.1\n");
+    kputs("YellowFin OS 0.4 Beta 1.2\n");
 
     color = 0x0E;
     kputs("              Arch: ");
@@ -432,6 +433,18 @@ static void http_sink(const u8 *d, u16 n)
     }
 }
 
+/* x87 FPU test */
+static int fpu_test(void)
+{
+    volatile float a = 12.5f;
+    volatile float b = 4.0f;
+    volatile float result;
+
+    result = a * b + 2.0f;
+
+    return result == 52.0f;
+}
+
 /* Command interpreter */
 static void run(char *cmd)
 {
@@ -441,13 +454,15 @@ static void run(char *cmd)
 	  kdebug("fsh", "exec: %s", cmd);      /* <-- add this */
 
     if (streq(cmd, "help")) {
-    kputs("Commands: help, ver, gfxtest, desktop, clear, echo <text>, fetch, reboot\n");
-    kputs("System:   time, date, timer, spin, free, dmesg\n");
-    kputs("Files:    ls, write <name> <text>, cat <name>, rm <name>, df, format, savelog\n");
-    kputs("Network:  netinfo, netstat, iptest, arp_test, ping <ip>\n");
-    kputs("          nslookup <name>, httpget <host> [/path]\n");
-    kputs("System:   install, crash <ud|div|gp>\n");
-	kputs("Picture:  img <path>, imgshow <path>\n");
+        kputs("Commands: help, ver, gfxtest, 3dtest, desktop, clear\n");
+        kputs("          echo <text>, fetch, reboot, install\n");
+        kputs("System:   time, date, timer, spin, free, dmesg\n");
+        kputs("Files:    ls, write, cat, rm, df, format, savelog\n");
+        kputs("Network:  netinfo, netstat, iptest, arp_test, ping <ip>\n");
+        kputs("          nslookup <name>, httpget <host> [/path]\n");
+        kputs("3D/FPU:   3dtest, fputest\n");
+        kputs("Picture:  img <path>, imgshow <path>\n");
+        kputs("Debug:    crash <ud|div|gp>, mousetest, nettest\n");
 	
 	    } else if (streq(cmd, "netinfo")) {
         struct pci_device dev;
@@ -477,12 +492,22 @@ static void run(char *cmd)
         }
 
     } else if (streq(cmd, "ver")) {
-        kputs("YellowFin OS 0.4 Beta 1.1\n");
+        kputs("YellowFin OS 0.4 Beta 1.2\n");
 		kputs("Prepare for Christmas Eve!\n");
         kputs("Codename: Fish\n");
         kputs("Architecture: i686\n");
         kputs("Shell: fsh\n");
         kputs("Filesystem: FTFS\n");
+		
+	} else if (streq(cmd, "fputest")) {
+        kputs("Testing x87 FPU...\n");
+
+        if (fpu_test()) {
+            kputs("FPU: PASS\n");
+            kputs("12.5 * 4.0 + 2.0 = 52.0\n");
+        } else {
+            kputs("FPU: FAILED\n");
+        }
 
     } else if (streq(cmd, "clear")) {
         kclear();
@@ -619,9 +644,14 @@ static void run(char *cmd)
         else
             kputs("rm: no such file\n");
 
-    } else if (streq(cmd, "df")) {
-        kputu(ftfs_free_blocks());
-        kputs(" of 262144 blocks free (512 bytes each)\n");
+} else if (streq(cmd, "df")) {
+    u32 total = ftfs_total_blocks();
+    u32 used = total - ftfs_free_blocks();
+
+    kputu(used);
+    kputs(" of ");
+    kputu(total);
+    kputs(" blocks used (512 bytes each)\n");
 
     } else if (streq(cmd, "format")) {
         ftfs_format();
@@ -720,6 +750,46 @@ static void run(char *cmd)
 
         gfx_flip();
         getkey();
+        kclear();
+		
+    } else if (streq(cmd, "3dtest")) {
+        u32 last_tick;
+        u32 now;
+        int key;
+
+        if (!gfx_init()) {
+            kputs("3dtest: no graphics mode\n");
+            return;
+        }
+
+        if (!y3d_demo_init()) {
+            kputs("3dtest: renderer initialization failed\n");
+            return;
+        }
+
+        kputs("Starting Yellowfin 3D test...\n");
+
+        last_tick = timer_ticks();
+
+        for (;;) {
+            now = timer_ticks();
+
+            if (now != last_tick) {
+                float dt = (float)(now - last_tick) / 100.0f;
+
+                last_tick = now;
+                y3d_demo_update(dt);
+            }
+
+            y3d_demo_render();
+
+            key = key_poll();
+
+            if (key)
+                break;
+        }
+
+        y3d_demo_shutdown();
         kclear();
 		
 	} else if (streq(cmd, "install")) {
@@ -1337,7 +1407,7 @@ static int read_line(char *buf, int maxlen)
     input_drawn_len = 0;
 
     /* Keep input on the current screen row. */
-    max_chars = VGA_W - input_start_x - 1;
+    max_chars = con_w - input_start_x - 1;
 
     if (max_chars > maxlen - 1)
         max_chars = maxlen - 1;
@@ -1466,6 +1536,10 @@ static int read_line(char *buf, int maxlen)
     }
 }
 
+static void ftfs_log_line(const char *msg)
+{
+    kinfo("ftfs", "%s", msg);
+}
 
 /* Kernel entry point */
 void kernel_main(u32 magic, u32 mbi)
@@ -1488,7 +1562,7 @@ void kernel_main(u32 magic, u32 mbi)
     klog_set_sink(log_sink);
 	
 
-    kinfo("kernel", "Yellowfin OS 0.4 Beta 1.1 (Corn Kernel) i686");
+    kinfo("kernel", "Yellowfin OS 0.4 Beta 1.2 (Corn Kernel) i686");
     mem_init(magic, mbi);
     kinfo("timer", "PIT running at 100 Hz");
     klog_probe_cpu();
@@ -1530,6 +1604,7 @@ void kernel_main(u32 magic, u32 mbi)
     }
 
 {
+	ftfs_set_log(ftfs_log_line);
     int m = ftfs_init();
 
     if (m == 0) {
@@ -1539,8 +1614,8 @@ void kernel_main(u32 magic, u32 mbi)
         if (m == 2)
             kwarn("ftfs", "blank data disk, formatted new FTFS");
         else
-            kok("ftfs", "mounted, %u of 65403 blocks free",
-                ftfs_free_blocks());
+           kok("ftfs", "mounted, %u of %u blocks used",
+    ftfs_total_blocks() - ftfs_free_blocks(), ftfs_total_blocks());
 /* bmp function removed */
 /* Install the PNG test asset. */
 {
