@@ -90,7 +90,7 @@ void cmd_reset(void)
 {
     for (int r = 0; r < CMD_ROWS; r++) clear_row(r);
     row = col = 0;
-    put_s("Yellowfin Command Prompt\n");
+    put_s("YellowFin Command Prompt\n");
     prompt();
 }
 
@@ -101,7 +101,7 @@ void cmd_draw(int x, int y)
     gfx_rect(ox - 4, oy - 4, CMD_COLS * 8 + 8, CMD_ROWS * 16 + 8, 0x0A1424);
     for (int r = 0; r < CMD_ROWS; r++)
         if (scr[r][0])
-            gfx_text(ox, oy + r * 16, scr[r], 0xD8E8F8);
+            gfx_text_mono(ox, oy + r * 16, scr[r], 0xD8E8F8);
     gfx_rect(ox + col * 8, oy + row * 16 + 13, 8, 2, 0xFFFFFF);   /* cursor */
 }
 

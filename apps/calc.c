@@ -1,5 +1,5 @@
 /*
- * Yellowfin OS calculator client.
+ * YellowFin OS calculator client.
  * This file contains only calculator state and drawing/input code.
  * Window creation, focus, dragging and desktop input polling stay in deskt.c.
  */

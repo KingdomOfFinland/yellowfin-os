@@ -1,10 +1,10 @@
-/* install.c - copies the Yellowfin boot image layout to a disk and formats FTFS after it.
+/* install.c - copies the YellowFin boot image layout to a disk and formats FTFS after it.
 
    Disk layout written:
      LBA 0            boot sector (boot.asm) + a partition entry if the sector has room
      LBA 1..8         stage2 (Shark Loader second stage)
      LBA 9..          kernel.bin
-     LBA 2048..       FTFS (superblock, file table, block map, data)
+     LBA FTFS_INSTALL_BASE..       FTFS (superblock, file table, block map, data)
 
    Order matters: kernel and FTFS go first and the boot sector goes LAST, so a disk that
    lost power half way through is simply not bootable instead of booting into garbage. */
@@ -16,13 +16,15 @@
 
 #define SECTOR 512u
 #define CHUNK  16u
-#define MIN_SECTORS (FTFS_INSTALL_BASE + 65536u + 64u)   /* loader area + 32 MiB FTFS + slack */
+#define MIN_SECTORS (16384u + 65536u + 64u)   /* loader area + 32 MiB FTFS + slack */
 
 static uint8_t bootsec[SECTOR];
 static uint8_t rb[CHUNK * SECTOR];
 
 static void (*g_prog)(int, int);
 static void fmt_cb(int pct) { g_prog(2, pct); }
+
+static int fmt_err;     /* last error from ftfs_format_disk */
 
 static const char *const names[4] = {
     "Primary master", "Primary slave", "Secondary master", "Secondary slave"
@@ -47,7 +49,7 @@ static int same(const uint8_t *a, const uint8_t *b, uint32_t n)
 int install_probe(struct inst_disk *d, int max)
 {
     int n = 0, ch, sl, fch = 0, fsl = 0, mounted;
-    uint32_t fbase = 0;
+    u32 fbase = 0;
 
     mounted = ftfs_device(&fch, &fsl, &fbase);
 
@@ -128,8 +130,9 @@ int install_run(const struct inst_disk *d, void (*progress)(int step, int pct))
     }
 
     /* ---- step 2: FTFS ---- */
-    progress(2, 0);
-    if (ftfs_format_disk(d->ch, d->sl, FTFS_INSTALL_BASE, fmt_cb))
+        progress(2, 0);
+    fmt_err = ftfs_format_disk(d->ch, d->sl, FTFS_INSTALL_BASE, fmt_cb);
+    if (fmt_err)
         return INST_E_FORMAT;
     progress(2, 100);
 
@@ -147,7 +150,7 @@ int install_run(const struct inst_disk *d, void (*progress)(int step, int pct))
     /* One active partition entry covering the disk, so BIOSes that insist on an active
        partition will still boot it. Only written if boot.asm left bytes 446..509 empty. */
     for (i = 446; i < 510; i++)
-        if (bootsec[i]) zero_room = 0;
+        bootsec[i] = 0;                      /* always write our own entry (the ISO copy has one) */
     if (zero_room) {
         uint8_t *e = bootsec + 446;
 
@@ -185,7 +188,10 @@ const char *install_error(int e)
     case INST_E_SIZE:    return "The disk is too small (needs about 35 MB).";
     case INST_E_BUSY:    return "The disk stopped answering.";
     case INST_E_WRITE:   return "A disk write failed.";
-    case INST_E_FORMAT:  return "Could not create the FTFS filesystem.";
+        case INST_E_FORMAT:
+        if (fmt_err == FTFS_ERR_SPACE) return "FTFS format: layout does not fit.";
+        if (fmt_err == FTFS_ERR_DISK)  return "FTFS format: disk write failed.";
+        return "Could not create the FTFS filesystem.";
     case INST_E_VERIFY:  return "Verification failed: data on disk does not match.";
     default:             return "Unknown error.";
     }
