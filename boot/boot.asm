@@ -54,7 +54,7 @@ disk_error:
     jmp .hang
 
 boot_drive db 0
-msg db "Yellowfin: loading stage 2...", 13, 10, 0
+msg db "YellowFin: loading stage 2...", 13, 10, 0
 err_msg db "Disk read failed!", 0
 
 times 510-($-$$) db 0

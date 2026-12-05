@@ -15,7 +15,7 @@ KERNEL_DEST    equ 0x100000       ; where the kernel ends up (1 MiB)
 ; kernel.bin exactly:  nasm -f bin -dKERNEL_SECTORS=<n> stage2.asm
 ; This default is only used when the build does not pass it.
 %ifndef KERNEL_SECTORS
-%define KERNEL_SECTORS 318
+%define KERNEL_SECTORS 5590
 %endif
 
 ; 64 sectors = 32 KB per chunk: safe on every BIOS and never crosses a 64 KB boundary.
@@ -384,7 +384,7 @@ tmp_lba dw 0
 cur_lba dd 0
 dest dd 0
 
-msg db "Yellowfin: loading kernel...", 13, 10, 0
+msg db "YellowFin: loading kernel...", 13, 10, 0
 err_msg db "Kernel disk read failed!", 0
 edd_msg db " EDD AH=", 0
 chs_msg db " CHS AH=", 0
