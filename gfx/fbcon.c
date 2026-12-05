@@ -164,7 +164,8 @@ void fbcon_draw_at(char ch, uint32_t col, uint32_t row,
 {
     if (!fb_on || col >= cols || row >= rows)
         return;
-	cursor_hide();
+
+    cursor_hide();
 
     uint32_t fg = pal[attr & 15];
     uint32_t bg = pal[(attr >> 4) & 15];
