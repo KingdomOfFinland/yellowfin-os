@@ -1,4 +1,5 @@
 #include "glass.h"
+#include "img.h"
 
 static int cl(int v) { return v > 255 ? 255 : v; }
 
@@ -24,17 +25,79 @@ static uint32_t wall_at(int y, int h)
 extern void gfx_cache_save(void);
 extern int  gfx_cache_restore(void);
 
-void glass_wallpaper(void)
+#define WALL_DEFAULT  "wallpapers/moonsky.png"   /* "" = always use the procedural gradient */
+#define WALL_PATH_MAX 64
+
+static char wall_path[WALL_PATH_MAX];
+static int  wall_first = 1;
+
+static void scopy(char *d, const char *s, int cap)
+{
+    int i = 0;
+
+    while (s[i] && i < cap - 1) { d[i] = s[i]; i++; }
+    d[i] = 0;
+}
+
+static void wall_gradient(void)
 {
     int w = (int)gfx_w(), h = (int)gfx_h();
 
+    for (int y = 0; y < h; y++)
+        gfx_rect(0, y, w, 1, wall_at(y, h));
+}
+
+/* draws the image over the whole back buffer, scaled to cover the screen; 1 = ok */
+static int wall_image(const char *path)
+{
+    gfx_image im;
+    int sw = (int)gfx_w(), sh = (int)gfx_h(), dw, dh;
+
+    if (!img_load(path, &im) || im.w <= 0 || im.h <= 0)
+        return 0;
+
+    gfx_clear(0x000000);
+    if (im.w == sw && im.h == sh) {
+        gfx_blit(&im, 0, 0);
+        return 1;
+    }
+    if (im.w * sh >= im.h * sw) { dh = sh; dw = im.w * sh / im.h; }
+    else                        { dw = sw; dh = im.h * sw / im.w; }
+    gfx_blit_scaled(&im, (sw - dw) / 2, (sh - dh) / 2, dw, dh);
+    return 1;
+}
+
+void glass_wallpaper(void)
+{
     if (gfx_cache_restore())                     /* one fast copy after the first draw */
         return;
 
-    for (int y = 0; y < h; y++)
-        gfx_rect(0, y, w, 1, wall_at(y, h));
+    if (wall_first) {
+        wall_first = 0;
+        scopy(wall_path, WALL_DEFAULT, WALL_PATH_MAX);
+    }
+    if (wall_path[0] && !wall_image(wall_path))
+        wall_path[0] = 0;                        /* file missing or bad: use the gradient */
+    if (!wall_path[0])
+        wall_gradient();
 
     gfx_cache_save();
+}
+
+/* Change the wallpaper now. "" = back to the gradient. Returns 0 and keeps the old one on failure. */
+int glass_wallpaper_set(const char *path)
+{
+    if (path && path[0]) {
+        if (!wall_image(path))
+            return 0;
+        scopy(wall_path, path, WALL_PATH_MAX);
+    } else {
+        wall_path[0] = 0;
+        wall_gradient();
+    }
+    wall_first = 0;
+    gfx_cache_save();
+    return 1;
 }
 
 void glass_panel(int x, int y, int w, int h)

@@ -14,6 +14,7 @@
 extern int glass_hover_btn;
 
 void glass_wallpaper(void);
+int  glass_wallpaper_set(const char *path);
 void glass_panel(int x, int y, int w, int h);
 void glass_window(int x, int y, int w, int h, const char *title);
 void glass_taskbar(void);

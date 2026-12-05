@@ -1,7 +1,7 @@
 #ifndef WIMAN_H
 #define WIMAN_H
 
-#define WM_MAX 8
+#define WM_MAX 32
 
 /* return flags from wm_pointer() */
 #define WM_REDRAW 1
@@ -11,6 +11,8 @@
 #define WM_TB_X0  60
 #define WM_TB_W   160
 #define WM_TB_GAP 4
+#define WM_TB_MIN     48     /* narrowest taskbar button */
+#define WM_TB_RESERVE 160    /* space kept free at the right of the taskbar (clock/tray) */
 
 struct wm_win {
     int used, kind;

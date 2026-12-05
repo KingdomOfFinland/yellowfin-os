@@ -91,14 +91,6 @@ static void ctext(int x, int w, int y, const char *s, uint8_t attr)
     text(x + (w - slen(s)) / 2, y, s, attr);
 }
 
-static void number(int x, int y, int v, uint8_t attr)
-{
-    char tmp[12];
-    int n = 0;
-    if (v == 0) tmp[n++] = '0';
-    while (v > 0) { tmp[n++] = (char)('0' + v % 10); v /= 10; }
-    while (n) cell(x++, y, (uint8_t)tmp[--n], attr);
-}
 
 /* "1234 MB" into out */
 static void fmt_mb(char *out, uint32_t mb)

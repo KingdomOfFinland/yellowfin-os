@@ -11,8 +11,11 @@
 #include "timer.h"
 #include "rtc.h"
 #include "explorer.h"
+#include "browser.h"
 #include "startmenu.h"
 #include "trayfly.h"
+#include "setup.h"
+#include "ctxmenu.h"
 #include "assets/icons/cursors/cursor.xpm"
 #include "assets/icons/cursors/hand.xpm"
 #include "assets/icons/cursors/busy_frames/busyf1.xpm"
@@ -45,16 +48,17 @@
 
 #define DESK_DEBUG_KEYS 1 /* B = toggle hourglass, N = fake notification, W = cycle wifi icon */
 
-enum { WIN_NONE, WIN_ABOUT, WIN_FTFS, WIN_BIN, WIN_CALC, WIN_CMD, WIN_EXPL };
+enum { WIN_NONE, WIN_ABOUT, WIN_FTFS, WIN_BIN, WIN_CALC, WIN_CMD, WIN_EXPL, WIN_BROWSER, WIN_SETUP };
 enum { CUR_ARROW, CUR_HAND, CUR_BUSY };
 enum { NET_DOWN, NET_1, NET_2, NET_3, NET_4, NET_ERR, NET_WARN, NET_N };
 
 struct dicon { int x, y; const char *label; int win; };
 
-#define NICONS 2
+#define NICONS 3
 static const struct dicon icons[NICONS] = {
     { 48,  40, "About Yellowfin", WIN_ABOUT },
     { 48, 140, "Recycle Bin",     WIN_BIN   },
+    { 48, 240, "Web Browser",     WIN_BROWSER },
 };
 
 static uint32_t cur_px[12 * 19], logo_px[64 * 64], logo_sel_px[64 * 64];
@@ -330,6 +334,8 @@ static void open_win(int kind)
     else if (kind == WIN_CALC) t = "Calculator";
     else if (kind == WIN_CMD)  t = "Command Prompt";
     else if (kind == WIN_EXPL) t = "Fish Explorer";
+    else if (kind == WIN_BROWSER) t = "Yellowfin Web Browser";
+    else if (kind == WIN_SETUP)   t = "Yellowfin OS Setup";
 
     if (kind == WIN_CALC)
         wm_open(kind, t, CALC_W, CALC_H);
@@ -337,6 +343,14 @@ static void open_win(int kind)
         wm_open(kind, t, CMD_W, CMD_H);
     else if (kind == WIN_EXPL)
         wm_open(kind, t, EX_W, EX_H);
+    else if (kind == WIN_BROWSER) {
+        wm_open(kind, t, 760, 520);
+        browser_open();
+    }
+    else if (kind == WIN_SETUP) {
+        wm_open(kind, t, SETUP_WIN_W, SETUP_WIN_H);
+        setup_open();
+    }
     else
         wm_open(kind, t, 420, 240);
 }
@@ -427,6 +441,8 @@ static void draw_windows(void)
         else if (w->kind == WIN_CALC) calc_draw(w->x, w->y);
         else if (w->kind == WIN_CMD)  cmd_draw(w->x, w->y);
         else if (w->kind == WIN_EXPL) explorer_draw(w->x, w->y, w->w, w->h);
+        else if (w->kind == WIN_BROWSER) browser_draw(w->x, w->y, w->w, w->h);
+		else if (w->kind == WIN_SETUP) setup_draw(w->x, w->y + GLASS_TITLE_H, w->w, w->h - GLASS_TITLE_H);
     }
 
     glass_focused = 1;                           /* leave defaults for other glass_window users */
@@ -491,8 +507,8 @@ static void draw_desktop_rect(int fx, int fy, int fw, int fh)
                     ic->label, 0xFFFFFF);
     }
 
-    shadow_text(w - gfx_text_width("YellowFinOS 0.3.1") - 16, h - GLASS_TASKBAR_H - 24,
-                "YellowFinOS 0.3.1", 0xD8E8F8);
+    shadow_text(w - gfx_text_width("YellowFinOS 0.4 Beta 1.1") - 16, h - GLASS_TASKBAR_H - 24,
+                "YellowFinOS 0.4 Beta 1.1", 0xD8E8F8);
 
     draw_windows();
     glass_taskbar();
@@ -503,6 +519,8 @@ static void draw_desktop_rect(int fx, int fy, int fw, int fh)
 
     if (menu_open)
         startmenu_draw(hover_item, &img_logo);
+
+    ctx_draw();
 
     gfx_flip_rect(fx, fy, fw, fh);
 }
@@ -539,27 +557,6 @@ void desktop_notify(void)
     notif_unread++;
     if (desk_active)
         redraw_tray();
-}
-
-/* ---- installer launch ---- */
-
-static u8 wait_key(void)
-{
-    for (;;) {
-        int k;
-
-        mouse_poll();
-        k = pk();
-        if (k > 0 && k < 256)
-            return (u8)k;
-    }
-}
-
-static void run_installer(void)
-{
-    mouse_cursor_hide();
-    installer_run(wait_key);
-    redraw();
 }
 
 /* ---- start menu search: FTFS source, key mapping, launch ---- */
@@ -618,11 +615,11 @@ static void menu_run(int act, const char *fname)
     case SM_EXPL:  open_win(WIN_EXPL);  break;
     case SM_CMD:   open_win(WIN_CMD);   break;
     case SM_CALC:  open_win(WIN_CALC);  break;
-    case SM_INST:  run_installer();     break;
     case SM_ABOUT: open_win(WIN_ABOUT); break;
     case SM_BIN:   open_win(WIN_BIN);   break;
     case SM_FTFS:  open_win(WIN_FTFS);  break;
     case SM_EXIT:  want_exit = 1;       break;
+	case SM_INST:  open_win(WIN_SETUP); break;
     case SM_FILE:
         open_win(WIN_EXPL);
 #if EXPLORER_OPEN_FILE
@@ -642,6 +639,44 @@ static void menu_action(int i)
     menu_run(act, startmenu_file_name());
 }
 
+
+/* ---- desktop right-click menu ---- */
+enum { CM_REFRESH = 1, CM_WALLPAPER, CM_RESOLUTION, CM_WIDGETS };
+
+static const struct ctx_item desk_items[] = {
+    { "Refresh",         CM_REFRESH,    0 },
+    { 0,                 0,             0 },
+    { "Next wallpaper",  CM_WALLPAPER,  0 },
+    { "Screen resolution", CM_RESOLUTION, CTXF_DISABLED },
+    { "Widgets",         CM_WIDGETS,    CTXF_DISABLED }
+};
+#define DESK_N 5
+
+static const char *const walls[] = {
+    "wallpapers/moonsky.png", "wallpapers/suncastle.png", ""
+};
+static int wall_i;
+
+static void ctx_action(int id)
+{
+    if (id == CM_WALLPAPER) {
+        wall_i = (wall_i + 1) % 3;
+        glass_wallpaper_set(walls[wall_i]);
+    }
+}
+
+/* 1 if any visible window covers this point */
+static int window_at(int px, int py)
+{
+    for (int n = wm_nz() - 1; n >= 0; n--) {
+        struct wm_win *w = wm_get(wm_z(n));
+
+        if (w && w->used && !w->minimized &&
+            inside(px, py, w->x, w->y, w->w + 6, w->h + 6))
+            return 1;
+    }
+    return 0;
+}
 
 /* ---- pointer handling ---- */
 
@@ -689,12 +724,67 @@ static void pointer_update(int btn)
         }
         return;
     }
+	
+	
+    /* a start menu item drag (reorder) owns the pointer until the button is released */
+    if (menu_open && startmenu_pressing()) {
+        int x, y, w, h;
+
+        prev = btn;
+        if (btn & 1) {
+            if (startmenu_drag(mx, my)) {
+                startmenu_rect(&x, &y, &w, &h);
+                redraw_rect(x, y, w, h);
+            } else {
+                mouse_cursor_update();
+            }
+        } else {
+            int s = startmenu_release();
+
+            if (s >= 0)
+                menu_action(s);
+            redraw();
+        }
+        return;
+    }
+
+    /* the right-click menu owns the pointer while it is open */
+    if (ctx_is_open()) {
+        int rx, ry, rw, rh, hov, id;
+
+        ctx_rect(&rx, &ry, &rw, &rh);
+        hov = ctx_hover(mx, my);
+        prev = btn;
+        if (pressed || ((btn & 2) && !(oprev & 2))) {
+            id = ctx_click(mx, my);
+            if (id >= 0)
+                ctx_action(id);
+            if (id == CTX_STAY) {
+                if (hov) redraw_rect(rx, ry, rw, rh);
+            } else {
+                redraw();
+            }
+        } else if (hov) {
+            redraw_rect(rx, ry, rw, rh);
+        } else {
+            mouse_cursor_update();
+        }
+        return;
+    }
 
     for (int i = 0; i < NICONS; i++)
         if (inside(mx, my, icons[i].x - 40, icons[i].y - 8, 128, 86))
             hi = i;
 
     ho = inside(mx, my, ORB_X, orb_y(), ORB_SZ, ORB_SZ);
+	
+	    if ((btn & 2) && !(oprev & 2) && !menu_open && hi < 0 && !ho &&
+        my < (int)gfx_h() - GLASS_TASKBAR_H && !window_at(mx, my)) {
+        prev = btn;
+        ctx_open(mx, my, desk_items, DESK_N);
+        redraw();
+        return;
+    }
 
     if (menu_open) {
         inmenu = startmenu_hit(mx, my);
@@ -761,6 +851,20 @@ static void pointer_update(int btn)
                     if (explorer_click(mx, my, w->x, w->y, w->w, w->h))
                         dirty = 1;
                 }
+                if (w && !w->minimized && w->kind == WIN_BROWSER &&
+                    inside(mx, my, w->x, w->y + GLASS_TITLE_H,
+                           w->w, w->h - GLASS_TITLE_H)) {
+                    if (browser_click(mx, my, w->x, w->y, w->w, w->h))
+                        dirty = 1;
+                }
+                if (w && !w->minimized && w->kind == WIN_SETUP &&
+                    inside(mx, my, w->x, w->y + GLASS_TITLE_H,
+                           w->w, w->h - GLASS_TITLE_H)) {
+                    int r = setup_click(mx, my);
+
+                    if (r == SETUP_CLOSE)       { wm_close(s); dirty = 1; }
+                    else if (r == SETUP_REDRAW) dirty = 1;
+                }
             } else if (hi >= 0) {
                 open_win(icons[hi].win);
             }
@@ -795,6 +899,7 @@ void desktop_run(int (*poll_key)(void))
     calc_reset();
     cmd_reset();
     explorer_reset();
+    browser_reset();
 
     startmenu_set_file_source(sm_file_count, sm_file_name);
     startmenu_reset();
@@ -886,6 +991,42 @@ void desktop_run(int (*poll_key)(void))
             if (w && !w->minimized && w->kind == WIN_EXPL && explorer_key(k)) {
                 redraw();
                 continue;
+            }
+        }
+
+        /* The browser handles address-bar input and page scrolling. */
+        {
+            int s = wm_top();
+            struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+
+            if (w && !w->minimized && w->kind == WIN_BROWSER && browser_key(k)) {
+                redraw();
+                continue;
+            }
+        }
+
+        /* The browser handles address-bar input and page scrolling. */
+        {
+            int s = wm_top();
+            struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+
+            if (w && !w->minimized && w->kind == WIN_BROWSER && browser_key(k)) {
+                redraw();
+                continue;
+            }
+        }
+
+        /* Setup wizard: Enter/Esc must not fall through to the cursor or the quit keys. */
+        {
+            int s = wm_top();
+            struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+
+            if (w && !w->minimized && w->kind == WIN_SETUP) {
+                int r = setup_key(k);
+
+                if (r == SETUP_CLOSE) { wm_close(s); redraw(); continue; }
+                if (r == SETUP_REDRAW) { redraw(); continue; }
+                if (k == '\n' || k == 27) continue;
             }
         }
 
