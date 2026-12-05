@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#123b60">
-<meta name="description" content="YellowfinOS 0.3 is a from-scratch experimental i686 hobby operating system, featuring the Corn Kernel, Fish shell, graphical desktop, new shell commands, and expanding internet drivers.">
+<meta name="description" content="YellowfinOS 0.4 beta is a from-scratch experimental i686 hobby operating system, featuring the Corn Kernel, Fish shell, revamped Explorer, FTFS v3, a web browser, and resizable desktop windows.">
 <title>YellowfinOS — a little different. a little fishy.</title>
 <style>
 :root{color-scheme:dark;--ink:#f4f9ff;--muted:#c4d8e9;--soft:#91b8d4;--line:#d9efff42;--cyan:#a9e3ff}
@@ -67,10 +67,10 @@ footer{margin-top:55px;padding:28px 15px 38px;border-top:1px solid var(--line);t
 <main class="wrap" id="top">
 <section class="hero">
 <div>
-<div class="eyebrow">yellowfinos · version 0.3</div>
+<div class="eyebrow">yellowfinos · version 0.4 beta 1.1</div>
 <h1>A little different.<br><span>A little fishy.</span></h1>
-<p class="lead">Meet YellowfinOS 0.3: an experimental operating system built from the ground up. Its own kernel, its own shell, and a desktop that keeps growing — now with new internet drivers, including e1000 Ethernet and IPv4 support, plus new shell commands. No Linux distribution underneath. Just a fish doing computer things.</p>
-<div class="actions"><a class="button" href="https://github.com/KingdomOfFinland/yellowfin-os/releases/tag/operatingsystem1">↓ explore releases</a><a class="button secondary" href="https://github.com/KingdomOfFinland/yellowfin-os">view the source ↗</a></div>
+<p class="lead">Meet YellowfinOS 0.4 beta: an experimental operating system built from the ground up. Its own kernel, its own shell, a revamped Explorer, FTFS v3, and a new web browser with HTTP/HTTPS and TLS 1.2/1.3. The desktop keeps growing, too — now with resizable windows. No Linux distribution underneath. Just a fish doing computer things.</p>
+<div class="actions"><a class="button" href="#download">↓ get the latest beta</a><a class="button secondary" href="https://github.com/KingdomOfFinland/yellowfin-os">view the source ↗</a></div>
 <div class="notice glass"><strong>⚠ experimental software</strong><br>YellowfinOS is early-stage and may contain bugs, missing features, and incomplete drivers. Use a virtual machine or emulator for testing. Do not rely on it for important data.</div>
 </div>
 <div class="glass vm-window" aria-label="Illustrative YellowfinOS desktop preview">
@@ -79,7 +79,7 @@ footer{margin-top:55px;padding:28px 15px 38px;border-top:1px solid var(--line);t
 </div>
 </section>
 <section id="about"><div class="section-head"><h2>so, what is YellowfinOS?</h2><p>A small operating system project with a big appetite for learning.</p></div>
-<div class="glass about"><p class="muted">YellowfinOS 0.3 is a from-scratch operating system project for the i686 architecture. It brings together boot code, the Corn Kernel, ATA storage support, FTFS, the Fish shell, and an experimental graphical desktop. The 0.3 release adds new internet drivers (including e1000 Ethernet and IPv4 components), new shell commands, and BMP/PNG image loading. Earlier desktop and storage work includes the Windows-inspired Start Menu, Fish Explorer, interactive disk installer, FTFS, and ATA drive support. Networking is actively expanding, and support varies by device and build. The goal is to learn how the pieces fit together by building them — and improving them one step at a time.</p></div></section>
+<div class="glass about"><p class="muted">YellowfinOS 0.4 is the next step in the i686 hobby operating system project. The beta builds add a revamped Fish Explorer, PNG/BMP viewing directly from Explorer, FTFS v3, new wallpapers, a right-click menu, and an installer that runs as a desktop app. Beta 1 also introduces a web browser with HTTP/HTTPS and TLS 1.2/1.3; beta 1.1 adds resizable windows and updated naming. The Corn Kernel, Fish shell, and experimental graphical desktop continue to evolve. The full v0.4 release is planned for December 24, 2026.</p></div></section>
 <section id="features"><div class="section-head"><h2>under the surface</h2><p>Meet some of the parts that make the fish swim.</p></div>
 <div class="grid">
 <article class="glass tile"><div class="icon">⚙️</div><h3>Corn Kernel</h3><p>The custom C-based kernel at the heart of YellowfinOS, targeting 32-bit i686 systems.</p></article>
@@ -93,6 +93,8 @@ footer{margin-top:55px;padding:28px 15px 38px;border-top:1px solid var(--line);t
 <article class="glass tile"><div class="icon">🪟</div><h3>glass desktop</h3><p>Rounded window corners, glossy gradients, and active/inactive window styling keep the interface evolving.</p></article>
 <article class="glass tile"><div class="icon">🌐</div><h3>internet drivers</h3><p>New networking components in 0.3, including the e1000 Ethernet driver and IPv4 support. The network stack is still experimental.</p></article>
 <article class="glass tile"><div class="icon">🖼️</div><h3>BMP + PNG images</h3><p>The image loader can load bitmap and PNG files into the graphics system.</p></article>
+<article class="glass tile"><div class="icon">🌐</div><h3>web browser</h3><p>A new browser with HTTP/HTTPS support and TLS 1.2 and 1.3 in the 0.4 beta.</p></article>
+<article class="glass tile"><div class="icon">🖱️</div><h3>resizable windows</h3><p>Beta 1.1 adds the ability to resize desktop windows.</p></article>
 <article class="glass tile"><div class="icon">🧪</div><h3>built to experiment</h3><p>New ideas, debugging, fixes, and features. The project grows as the system grows.</p></article>
 </div></section>
 
@@ -105,20 +107,27 @@ footer{margin-top:55px;padding:28px 15px 38px;border-top:1px solid var(--line);t
 <div class="notice glass">screenshots are served directly from this repository. image dimensions are preserved so the interface stays readable.</div></section>
 <section id="roadmap"><div class="section-head"><h2>where the fish is swimming</h2><p>a living roadmap — priorities can change as development continues.</p></div>
 <div class="roadmap">
-<article class="glass"><span class="status">in 0.3</span><h3>current foundations</h3><ul><li>Corn Kernel for i686</li><li>Fish shell and new commands</li><li>graphical desktop and Fish Explorer</li><li>FTFS and ATA storage work</li><li>new e1000 and IPv4 internet drivers</li><li>BMP and PNG image loading</li></ul></article>
-<article class="glass"><span class="status">next priorities</span><h3>polish & reliability</h3><ul><li>improve desktop interaction and window handling</li><li>continue mouse and input support</li><li>test storage and installer edge cases</li><li>document known hardware limitations</li></ul></article>
-<article class="glass"><span class="status">longer term</span><h3>hardware & expansion</h3><ul><li>broader display and chipset support</li><li>more drivers and device support</li><li>more built-in desktop utilities</li><li>more compatibility testing beyond emulators</li></ul></article>
+<article class="glass"><span class="status">released · 0.3 stable</span><h3>the foundations</h3><ul><li>Corn Kernel for i686</li><li>Fish shell and new commands</li><li>graphical desktop and Fish Explorer</li><li>FTFS and ATA storage work</li><li>e1000 and IPv4 internet drivers</li><li>BMP and PNG image loading</li></ul></article>
+<article class="glass"><span class="status">available · 0.4 beta</span><h3>new in the beta</h3><ul><li>revamped Fish Explorer and image viewing</li><li>FTFS v3: more files, bigger disks</li><li>web browser with HTTP/HTTPS and TLS 1.2/1.3</li><li>new wallpapers and right-click menu</li><li>desktop-based installer</li><li>resizable windows in beta 1.1</li></ul></article>
+<article class="glass"><span class="status">planned · december 24</span><h3>full v0.4 release</h3><ul><li>full release planned for December 24, 2026</li><li>more beta updates before the release</li><li>continued desktop, storage, and browser work</li><li>more compatibility testing beyond emulators</li></ul></article>
 </div>
 </section>
 
 <section id="specs"><div class="section-head"><h2>the technical bits</h2><p>A quick look at the current project foundations.</p></div>
-<div class="specs"><div class="spec"><b>0.3</b><span>current version</span></div><div class="spec"><b>i686</b><span>target architecture</span></div><div class="spec"><b>C + NASM</b><span>kernel and low-level code</span></div><div class="spec"><b>Corn Kernel</b><span>custom kernel</span></div><div class="spec"><b>QEMU</b><span>primary test environment</span></div><div class="spec"><b>FTFS + ATA</b><span>storage stack</span></div><div class="spec"><b>VM first</b><span>recommended testing</span></div></div></section>
-<section id="download"><div class="glass release"><div>
-<span class="tag">YELLOWFINOS · VERSION 0.3 · PRERELEASE</span><h2 style="margin-top:12px">take it for a spin.</h2>
-<p class="muted" style="font-size:13px;margin-top:8px">Latest build uploaded November 28, 2026 · ISO image · 1.77 MiB</p>
-<p class="muted">YellowfinOS 0.3 brings new internet drivers, including e1000 Ethernet and IPv4 components, new shell commands, and BMP/PNG image loading. Earlier releases added the Start Menu, Fish Explorer, and interactive disk installer. The installer erases the selected target disk. Test it only with a disposable virtual disk — never a drive containing files you want to keep. Hardware and networking support remain experimental; read the release notes before trying it.</p>
-<div class="actions"><a class="button" href="https://github.com/kingdomoffinland/yellowfin-os/releases/download/operatingsystem1/yellowfin.iso">↓ download YellowfinOS 0.3 prerelease (.iso)</a><a class="button secondary" href="https://github.com/KingdomOfFinland/yellowfin-os/releases/tag/operatingsystem1">release notes ↗</a><a class="button secondary" href="https://copy.sh/v86/">try the v86 emulator ↗</a></div>
-</div><ul class="checklist"><li>Test in a virtual machine or emulator.</li><li>Expect incomplete hardware support.</li><li>Keep important files outside test disks.</li><li>Check the repository for current build instructions.</li></ul></div></section>
+<div class="specs"><div class="spec"><b>0.4 beta</b><span>current prerelease</span></div><div class="spec"><b>i686</b><span>target architecture</span></div><div class="spec"><b>C + NASM</b><span>kernel and low-level code</span></div><div class="spec"><b>Corn Kernel</b><span>custom kernel</span></div><div class="spec"><b>QEMU</b><span>primary test environment</span></div><div class="spec"><b>FTFS + ATA</b><span>storage stack</span></div><div class="spec"><b>VM first</b><span>recommended testing</span></div></div></section>
+<section id="download"><div class="section-head"><h2>downloads</h2><p>the newest 0.4 beta is up front; the stable 0.3 release is still available below.</p></div>
+<div class="glass release"><div>
+<span class="tag">LATEST · YELLOWFINOS 0.4 BETA 1.1 · PRE-RELEASE</span><h2 style="margin-top:12px">try the new beta.</h2>
+<p class="muted" style="font-size:13px;margin-top:8px">Published December 5, 2026 · ISO image · 1.19 MiB</p>
+<p class="muted">Beta 1.1 adds resizable windows to the 0.4 beta. The beta series also brings a revamped Explorer, PNG/BMP viewing from Explorer, FTFS v3, a new browser with HTTP/HTTPS and TLS 1.2/1.3, new wallpapers, a right-click menu, and a desktop-based installer. The full v0.4 release is planned for December 24, 2026. Beta builds are experimental and may change before the stable release.</p>
+<div class="actions"><a class="button" href="https://github.com/KingdomOfFinland/yellowfin-os/releases/download/v0.4-b%26s/yellowfin0-4-beta1-1.iso">↓ download beta 1.1 (.iso)</a><a class="button secondary" href="https://github.com/KingdomOfFinland/yellowfin-os/releases/tag/v0.4-b%26s">all 0.4 beta release notes ↗</a><a class="button secondary" href="https://github.com/KingdomOfFinland/yellowfin-os/releases/download/v0.4-b%26s/yellowfin0-4-beta1.iso">download beta 1 (.iso)</a></div>
+</div><ul class="checklist"><li>Test in a virtual machine or emulator.</li><li>Beta builds are pre-release software.</li><li>Keep important files outside test disks.</li><li>The installer can erase the selected target disk.</li></ul></div>
+<div class="glass release" style="margin-top:16px"><div>
+<span class="tag">STABLE · YELLOWFINOS 0.3</span><h2 style="margin-top:12px">prefer the older release?</h2>
+<p class="muted" style="font-size:13px;margin-top:8px">Published November 14, 2026 · ISO image · 1.77 MiB</p>
+<p class="muted">YellowfinOS 0.3 stable remains available as the previous stable release, with e1000/IPv4 networking components, new shell commands, and BMP/PNG image loading.</p>
+<div class="actions"><a class="button secondary" href="https://github.com/KingdomOfFinland/yellowfin-os/releases/download/operatingsystem1/yellowfin-v0.3.iso">↓ download YellowfinOS 0.3 (.iso)</a><a class="button secondary" href="https://github.com/KingdomOfFinland/yellowfin-os/releases/tag/operatingsystem1">0.3 release notes ↗</a><a class="button secondary" href="https://copy.sh/v86/">try the v86 emulator ↗</a></div>
+</div><ul class="checklist"><li>Test in a virtual machine or emulator.</li><li>Expect incomplete hardware support.</li><li>Keep important files outside test disks.</li></ul></div></section>
 </main>
 <footer>YellowfinOS · a hobby operating system project 🐟<br><a href="https://github.com/KingdomOfFinland/yellowfin-os">GitHub repository</a> &nbsp;·&nbsp; not affiliated with tunaOS</footer>
 </body>
