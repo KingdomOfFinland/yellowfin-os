@@ -997,6 +997,7 @@ int ftfs_write_path(const char *path, const u8 *data, u32 len)
     if (slot < 0) return FTFS_ERR_FULL;
 
     blocks = blocks_for(len);
+
     r = alloc(blocks, &start);
     if (r) return r;
 
@@ -1418,3 +1419,4 @@ int ftfs_truncate(const char *path, u32 new_size)
 
     return 0;
 }
+/* fish technology file system, not ntfs, FTFS.*/

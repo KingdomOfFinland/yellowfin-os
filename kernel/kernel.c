@@ -1,3 +1,5 @@
+/* corn kernel .c file */
+
 #include "ftfs.h"
 #include "timer.h"
 #include "rtc.h"
@@ -8,7 +10,7 @@
 #include "mem.h"
 #include "ui.h"
 #include "graphics.h"
-#include "mouse.h" B
+#include "mouse.h" 
 #include "deskt.h"
 #include "glass.h"
 #include "keys.h"
@@ -26,6 +28,8 @@
 #include "web/web.h"
 #include "asset_install.h"
 #include "img.h"
+#include "piston.h"
+#include "payload.h"
 
 #define VGA_W 80
 #define VGA_H 25
@@ -381,7 +385,7 @@ static void fetch(void)
     kputs("              OS: ");
 
     color = 0x07;
-    kputs("Yellowfin OS 0.3.1\n");
+    kputs("YellowFin OS 0.4 Beta 1.1\n");
 
     color = 0x0E;
     kputs("              Arch: ");
@@ -473,8 +477,8 @@ static void run(char *cmd)
         }
 
     } else if (streq(cmd, "ver")) {
-        kputs("Yellowfin OS 0.3.1\n");
-		kputs("The Image Update\n");
+        kputs("YellowFin OS 0.4 Beta 1.1\n");
+		kputs("Prepare for Christmas Eve!\n");
         kputs("Codename: Fish\n");
         kputs("Architecture: i686\n");
         kputs("Shell: fsh\n");
@@ -511,7 +515,15 @@ static void run(char *cmd)
 
         outb(0x64, 0xFE);
 
-    } else if (streq(cmd, "timer")) {
+	} else if (startswith(cmd, "piston")) {
+    if (cmd[6] != 0 && cmd[6] != ' ') {
+        kputs("Usage: piston <command>\n");
+    } else {
+        piston_command(cmd + 6);
+    }
+}
+
+     else if (streq(cmd, "timer")) {
         kputs("Timer ticks: ");
         kputu(timer_ticks());
         kputc('\n');
@@ -609,7 +621,7 @@ static void run(char *cmd)
 
     } else if (streq(cmd, "df")) {
         kputu(ftfs_free_blocks());
-        kputs(" of 65403 blocks free (512 bytes each)\n");
+        kputs(" of 262144 blocks free (512 bytes each)\n");
 
     } else if (streq(cmd, "format")) {
         ftfs_format();
@@ -644,7 +656,8 @@ static void run(char *cmd)
         kputc('\n');
     } else if (streq(cmd, "dmesg")) {
         uint32_t len;
-        u32 i, lines = 0;
+        u32 i; 
+		int lines = 0;
         const char *lb = klog_buffer(&len);
 
         for (i = 0; i < len; i++) {
@@ -1330,12 +1343,12 @@ static int read_line(char *buf, int maxlen)
         max_chars = maxlen - 1;
 
     if (max_chars < 0)
-        max_chars = 0;
-	
-	redraw_line(buf, len, pos);
+       max_chars = 0;
 
-    for (;;) {
-        u8 c = getkey();
+   redraw_line(buf, len, pos);
+
+   for (;;) {
+       u8 c = getkey();
 
         if (c == '\n') {
             pos = len;
@@ -1463,7 +1476,7 @@ void kernel_main(u32 magic, u32 mbi)
 		if (fbcon_init()) {
 		con_w = *(volatile u16 *)0x9012 / 8;    /* width from VBE mode info */
         con_h = *(volatile u16 *)0x9014 / 16;   /* height from VBE mode info */
-		const char *t = "Yellowfin graphics works!\n";
+		const char *t = "YellowFin graphics works!\n";
 		for (int i = 0; t[i]; i++)
 			fbcon_putc(t[i], 0x0E);
 	}
@@ -1475,7 +1488,7 @@ void kernel_main(u32 magic, u32 mbi)
     klog_set_sink(log_sink);
 	
 
-    kinfo("kernel", "Yellowfin OS 0.3.1 (Corn Kernel) i686");
+    kinfo("kernel", "Yellowfin OS 0.4 Beta 1.1 (Corn Kernel) i686");
     mem_init(magic, mbi);
     kinfo("timer", "PIT running at 100 Hz");
     klog_probe_cpu();
@@ -1528,16 +1541,7 @@ void kernel_main(u32 magic, u32 mbi)
         else
             kok("ftfs", "mounted, %u of 65403 blocks free",
                 ftfs_free_blocks());
-/* Install the BMP test asset. */
-{
-    int r = assets_install_test_bmp();
-
-    if (r == FTFS_OK)
-        kok("assets", "bitmap/test.bmp ready");
-    else
-        kerr("assets", "test.bmp installation failed: %d", r);
-}
-
+/* bmp function removed */
 /* Install the PNG test asset. */
 {
     int r = assets_install_test_png();
@@ -1546,6 +1550,16 @@ void kernel_main(u32 magic, u32 mbi)
         kok("assets", "png/test.png ready");
     else
         kerr("assets", "test.png installation failed: %d", r);
+}
+
+/* Install the stock wallpapers. */
+{
+    int r = assets_install_wallpapers();
+
+    if (r == FTFS_OK)
+        kok("assets", "wallpapers ready");
+    else
+        kerr("assets", "wallpaper installation failed: %d", r);
 }
     }
 }
@@ -1563,3 +1577,5 @@ void kernel_main(u32 magic, u32 mbi)
 
 	}
 }
+
+/* we are yellowfin, we are legion, yellowfin never forgives, yellowfin never forgets... */

@@ -5,6 +5,10 @@ extern const u8 _asset_test_bmp_start[];
 extern const u8 _asset_test_bmp_end[];
 extern const u8 _asset_test_png_start[];
 extern const u8 _asset_test_png_end[];
+extern const u8 _asset_moonsky_png_start[];
+extern const u8 _asset_moonsky_png_end[];
+extern const u8 _asset_suncastle_png_start[];
+extern const u8 _asset_suncastle_png_end[];
 
 /* Copy one embedded file into FTFS as dir/name, creating the directory if needed.
    An already-installed file is left alone. */
@@ -39,14 +43,21 @@ static int install_asset(const char *dir, const char *path,
     return ftfs_write_path(path, start, (u32)(end - start));
 }
 
-int assets_install_test_bmp(void)
-{
-    return install_asset("bitmap", "bitmap/test.bmp",
-                         _asset_test_bmp_start, _asset_test_bmp_end);
-}
-
 int assets_install_test_png(void)
 {
     return install_asset("png", "png/test.png",
                          _asset_test_png_start, _asset_test_png_end);
+}
+
+int assets_install_wallpapers(void)
+{
+    int r;
+
+    r = install_asset("wallpapers", "wallpapers/moonsky.png",
+                      _asset_moonsky_png_start, _asset_moonsky_png_end);
+    if (r != FTFS_OK)
+        return r;
+
+    return install_asset("wallpapers", "wallpapers/suncastle.png",
+                         _asset_suncastle_png_start, _asset_suncastle_png_end);
 }
