@@ -31,6 +31,7 @@
 #include "piston.h"
 #include "payload.h"
 #include "gfx/3d/y3d_demo.h"
+#include "feed.h"
 
 #define VGA_W 80
 #define VGA_H 25
@@ -386,7 +387,7 @@ static void fetch(void)
     kputs("              OS: ");
 
     color = 0x07;
-    kputs("YellowFin OS 0.4 Beta 1.2\n");
+    kputs("YellowFin OS 0.4 Beta 1.3\n");
 
     color = 0x0E;
     kputs("              Arch: ");
@@ -433,6 +434,13 @@ static void http_sink(const u8 *d, u16 n)
     }
 }
 
+/* feed_dump callback: one line per call */
+static void rss_line(const char *s)
+{
+    kputs(s);
+    kputc('\n');
+}
+
 /* x87 FPU test */
 static int fpu_test(void)
 {
@@ -460,6 +468,7 @@ static void run(char *cmd)
         kputs("Files:    ls, write, cat, rm, df, format, savelog\n");
         kputs("Network:  netinfo, netstat, iptest, arp_test, ping <ip>\n");
         kputs("          nslookup <name>, httpget <host> [/path]\n");
+        kputs("          rss [url]\n");
         kputs("3D/FPU:   3dtest, fputest\n");
         kputs("Picture:  img <path>, imgshow <path>\n");
         kputs("Debug:    crash <ud|div|gp>, mousetest, nettest\n");
@@ -492,7 +501,7 @@ static void run(char *cmd)
         }
 
     } else if (streq(cmd, "ver")) {
-        kputs("YellowFin OS 0.4 Beta 1.2\n");
+        kputs("YellowFin OS 0.4 Beta 1.3\n");
 		kputs("Prepare for Christmas Eve!\n");
         kputs("Codename: Fish\n");
         kputs("Architecture: i686\n");
@@ -1179,6 +1188,55 @@ static void run(char *cmd)
         kputc('\n');
     }
 	
+	} else if (streq(cmd, "rss") || startswith(cmd, "rss ")) {
+    static feed_t feed;                      /* about 12 KB: keep it off the 64 KB stack */
+    const char *url = "https://www.iltalehti.fi/rss.xml";
+    int n, r;
+
+    if (cmd[3] == ' ') {
+        const char *a = cmd + 4;
+
+        while (*a == ' ')
+            a++;
+        if (*a)
+            url = a;
+    }
+
+    if (!e1000_is_ready()) {
+        kputs("e1000 is not initialized.\n");
+    } else {
+        kputs("Fetching ");
+        kputs(url);
+        kputs("\n");
+
+        n = feed_fetch(url, &feed);
+        if (n < 0) {
+            kputs("rss: ");
+            kputs(feed_error_str(n));
+            if (n == FEED_ERR_NET) {
+                r = feed_net_result();
+                if (r == HTTP_ERR_DNS)          kputs(" (DNS lookup failed)");
+                else if (r == HTTP_ERR_CONNECT) kputs(" (could not connect, timed out)");
+                else if (r == HTTP_ERR_REFUSED) kputs(" (connection refused)");
+                else if (r == HTTP_ERR_REQUEST) kputs(" (host or path too long)");
+                else if (r == HTTP_ERR_SEND)    kputs(" (send failed)");
+                else if (r == HTTP_ERR_RESET)   kputs(" (connection reset by peer)");
+                else if (r == HTTP_ERR_TLS) {
+                    kputs(" (TLS failed: ");
+                    kputs(tls_last_error());
+                    kputc(')');
+                } else {
+                    kputs(" (receive timed out)");
+                }
+            }
+            kputc('\n');
+        } else {
+            feed_dump(&feed, rss_line);
+            kputu((u32)n);
+            kputs(" items\n");
+        }
+    }
+
 	} else if (startswith(cmd, "img ")) {
     char *arg = cmd + 4;
 
@@ -1562,7 +1620,7 @@ void kernel_main(u32 magic, u32 mbi)
     klog_set_sink(log_sink);
 	
 
-    kinfo("kernel", "Yellowfin OS 0.4 Beta 1.2 (Corn Kernel) i686");
+    kinfo("kernel", "Yellowfin OS 0.4 Beta 1.3 (Corn Kernel) i686");
     mem_init(magic, mbi);
     kinfo("timer", "PIT running at 100 Hz");
     klog_probe_cpu();
