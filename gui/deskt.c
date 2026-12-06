@@ -257,6 +257,23 @@ static void clock_read(int *h, int *m, int *d, int *mo, int *y)
     apply_tz(h, m, d, mo, y);
 }
 
+/* local time with seconds, for the clock widget (apps/widget_clock.c) */
+void desktop_time_now(int *h, int *m, int *s)
+{
+    int d, mo, y, regb, s1, s2;
+
+    do {                                   /* retry if a second ticked mid-read */
+        regb = cmos_in(0x0B);
+        s1 = cmos_in(0x00);
+        clock_read(h, m, &d, &mo, &y);     /* waits out the CMOS update, converts to local time */
+        s2 = cmos_in(0x00);
+    } while (s1 != s2);
+
+    if (!(regb & 0x04))                    /* BCD */
+        s2 = bcd(s2);
+    *s = s2;
+}
+
 static int clock_tick(void)               /* returns 1 when the shown time changed */
 {
     unsigned now = timer_ticks();
@@ -374,7 +391,7 @@ static void draw_bin_icon(int x, int y)       /* placeholder, swap for an XPM la
 static void draw_about(int x, int y)
 {
     static const char *lines[] = {
-        "Yellowfin OS 0.4 Beta 1.2", "Codename: Fish", "Architecture: i686",
+        "Yellowfin OS 0.4 Beta 1.3", "Codename: Fish", "Architecture: i686",
         "Graphics: VBE framebuffer", "Shell: fsh", "Kernel: Corn"
     };
 
@@ -508,8 +525,8 @@ static void draw_desktop_rect(int fx, int fy, int fw, int fh)
                     ic->label, 0xFFFFFF);
     }
 
-    shadow_text(w - gfx_text_width("YellowFinOS 0.4 Beta 1.2") - 16, h - GLASS_TASKBAR_H - 24,
-                "YellowFinOS 0.4 Beta 1.2", 0xD8E8F8);
+    shadow_text(w - gfx_text_width("YellowFinOS 0.4 Beta 1.3") - 16, h - GLASS_TASKBAR_H - 24,
+                "YellowFinOS 0.4 Beta 1.3", 0xD8E8F8);
 
     widget_draw_all();
     draw_windows();
