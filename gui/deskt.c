@@ -16,6 +16,7 @@
 #include "trayfly.h"
 #include "setup.h"
 #include "ctxmenu.h"
+#include "widget.h"
 #include "assets/icons/cursors/cursor.xpm"
 #include "assets/icons/cursors/hand.xpm"
 #include "assets/icons/cursors/busy_frames/busyf1.xpm"
@@ -373,7 +374,7 @@ static void draw_bin_icon(int x, int y)       /* placeholder, swap for an XPM la
 static void draw_about(int x, int y)
 {
     static const char *lines[] = {
-        "Yellowfin OS 0.3.1", "Codename: Fish", "Architecture: i686",
+        "Yellowfin OS 0.4 Beta 1.2", "Codename: Fish", "Architecture: i686",
         "Graphics: VBE framebuffer", "Shell: fsh", "Kernel: Corn"
     };
 
@@ -507,9 +508,10 @@ static void draw_desktop_rect(int fx, int fy, int fw, int fh)
                     ic->label, 0xFFFFFF);
     }
 
-    shadow_text(w - gfx_text_width("YellowFinOS 0.4 Beta 1.1") - 16, h - GLASS_TASKBAR_H - 24,
-                "YellowFinOS 0.4 Beta 1.1", 0xD8E8F8);
+    shadow_text(w - gfx_text_width("YellowFinOS 0.4 Beta 1.2") - 16, h - GLASS_TASKBAR_H - 24,
+                "YellowFinOS 0.4 Beta 1.2", 0xD8E8F8);
 
+    widget_draw_all();
     draw_windows();
     glass_taskbar();
     draw_tb_buttons();
@@ -641,14 +643,14 @@ static void menu_action(int i)
 
 
 /* ---- desktop right-click menu ---- */
-enum { CM_REFRESH = 1, CM_WALLPAPER, CM_RESOLUTION, CM_WIDGETS };
+enum { CM_REFRESH = 1, CM_WALLPAPER, CM_RESOLUTION, CM_WIDGETS, CM_WCLOSE };
 
 static const struct ctx_item desk_items[] = {
     { "Refresh",         CM_REFRESH,    0 },
     { 0,                 0,             0 },
     { "Next wallpaper",  CM_WALLPAPER,  0 },
     { "Screen resolution", CM_RESOLUTION, CTXF_DISABLED },
-    { "Widgets",         CM_WIDGETS,    CTXF_DISABLED }
+    { "Widgets",         CM_WIDGETS,    0 }
 };
 #define DESK_N 5
 
@@ -657,11 +659,40 @@ static const char *const walls[] = {
 };
 static int wall_i;
 
+/* ---- desktop widgets: menu glue ---- */
+#define WID_ID_BASE 100                         /* ids from here = "add widget type N" */
+
+static struct ctx_item wid_items[WIDGET_TYPES_MAX];
+static const struct ctx_item wclose_items[] = { { "Close widget", CM_WCLOSE, 0 } };
+static int ctx_mx, ctx_my;                      /* where the desktop menu was opened */
+static widget_t *ctx_widget;                    /* widget the right-click menu belongs to */
+
+static void widgets_menu(void)
+{
+    int n = widget_type_count();
+
+    if (n > WIDGET_TYPES_MAX)
+        n = WIDGET_TYPES_MAX;
+    for (int i = 0; i < n; i++)
+        wid_items[i] = (struct ctx_item){ widget_type_get(i)->name, WID_ID_BASE + i, 0 };
+    if (n > 0)
+        ctx_open(ctx_mx, ctx_my, wid_items, n);
+}
+
 static void ctx_action(int id)
 {
     if (id == CM_WALLPAPER) {
         wall_i = (wall_i + 1) % 3;
         glass_wallpaper_set(walls[wall_i]);
+    } else if (id == CM_WIDGETS) {
+        widgets_menu();
+    } else if (id == CM_WCLOSE) {
+        if (ctx_widget) {
+            widget_remove(ctx_widget);
+            ctx_widget = 0;
+        }
+    } else if (id >= WID_ID_BASE) {
+        widget_add(id - WID_ID_BASE, ctx_mx, ctx_my);
     }
 }
 
@@ -687,6 +718,25 @@ static void pointer_update(int btn)
     int oprev = prev;
     int pressed = (btn & 1) && !(oprev & 1);
     int dirty, wf;
+
+    /* a widget drag owns the pointer until the button is released */
+    if (widget_dragging()) {
+        int rx, ry, rw, rh;
+
+        prev = btn;
+        if (btn & 1) {
+            if (widget_mouse_move(mx, my)) {
+                widget_dirty_rect(&rx, &ry, &rw, &rh);
+                redraw_rect(rx, ry, rw, rh);
+            } else {
+                mouse_cursor_update();
+            }
+        } else {
+            widget_mouse_button(mx, my, 1, 0);
+            redraw();
+        }
+        return;
+    }
 
     /* a window drag owns the pointer until the button is released */
     if (wm_dragging()) {
@@ -778,9 +828,23 @@ static void pointer_update(int btn)
 
     ho = inside(mx, my, ORB_X, orb_y(), ORB_SZ, ORB_SZ);
 	
-	    if ((btn & 2) && !(oprev & 2) && !menu_open && hi < 0 && !ho &&
+    /* right-click on a widget: its own little menu instead of the desktop one */
+    if ((btn & 2) && !(oprev & 2) && !menu_open && !ho &&
+        my < (int)gfx_h() - GLASS_TASKBAR_H && !window_at(mx, my) &&
+        widget_at(mx, my)) {
+        prev = btn;
+        ctx_widget = widget_at(mx, my);
+        widget_mouse_button(mx, my, 2, 1);        /* raises it */
+        ctx_open(mx, my, wclose_items, 1);
+        redraw();
+        return;
+    }
+
+    if ((btn & 2) && !(oprev & 2) && !menu_open && hi < 0 && !ho &&
         my < (int)gfx_h() - GLASS_TASKBAR_H && !window_at(mx, my)) {
         prev = btn;
+        ctx_mx = mx;
+        ctx_my = my;
         ctx_open(mx, my, desk_items, DESK_N);
         redraw();
         return;
@@ -804,6 +868,12 @@ static void pointer_update(int btn)
                 (hc != hover_cap) || (hs != hover_cap_slot);
         hover_cap = hc;
         hover_cap_slot = hs;
+    }
+    {
+        int cov = menu_open || my >= (int)gfx_h() - GLASS_TASKBAR_H || window_at(mx, my);
+
+        if (widget_mouse_move(cov ? -1 : mx, cov ? -1 : my))
+            dirty = 1;
     }
     prev = btn;
     hover_icon = hi;
@@ -865,6 +935,8 @@ static void pointer_update(int btn)
                     if (r == SETUP_CLOSE)       { wm_close(s); dirty = 1; }
                     else if (r == SETUP_REDRAW) dirty = 1;
                 }
+            } else if (widget_mouse_button(mx, my, 1, 1)) {
+                dirty = 1;                            /* a widget took the click (or starts a drag) */
             } else if (hi >= 0) {
                 open_win(icons[hi].win);
             }
@@ -900,6 +972,7 @@ void desktop_run(int (*poll_key)(void))
     cmd_reset();
     explorer_reset();
     browser_reset();
+    widget_init();
 
     startmenu_set_file_source(sm_file_count, sm_file_name);
     startmenu_reset();
@@ -935,6 +1008,9 @@ void desktop_run(int (*poll_key)(void))
             pointer_update(mouse_buttons());
 
         busy_tick();
+
+        if (widget_tick())
+            redraw();
 
         if (clock_tick())
             redraw_tray();
