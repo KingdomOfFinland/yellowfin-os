@@ -275,11 +275,16 @@ u32 pci_bar_size(u8 bus, u8 slot, u8 function, int n)
         pci_write32(bus, slot, function, offset, original_low);
         pci_write16(bus, slot, function, 0x04, command);
 
-        if (bar_type == 1u)
+        if (bar_type == 1u) {
             mask_low &= 0x000FFFF0u;
-        else
-            mask_low &= 0xFFFFFFF0u;
+            if (mask_low == 0)
+                return 0;
 
+            size = (u32)(((~mask_low) & 0x000FFFFFu) + 1u);
+            return size;
+        }
+
+        mask_low &= 0xFFFFFFF0u;
         if (mask_low == 0)
             return 0;
 
