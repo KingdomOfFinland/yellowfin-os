@@ -580,7 +580,10 @@ static void run(char *cmd)
         kputs("RNG: ");
         kputs(yas_cpu_has_rdrand() ? "CPU RDRAND available\n" : "no supported hardware RNG\n");
         kputs("Account creation: ");
-        kputs(yas_cpu_has_rdrand() ? "available on supported CPUs" : "locked (secure RNG unavailable")\n");
+        if (yas_cpu_has_rdrand())
+            kputs("available (CPU RDRAND)\\n");
+        else
+            kputs("locked (secure RNG unavailable)\\n");
 
     } else if (streq(cmd, "login")) {
         char username[YAS_USERNAME_MAX], password[128];
@@ -1854,13 +1857,14 @@ void kernel_main(u32 magic, u32 mbi)
     yas_set_crypto(yas_cpu_has_rdrand() ? yas_hardware_random : 0, 0);
     yr = yas_init();
 
-    if (yr == YAS_OK)
+    if (yr == YAS_OK) {
         if (yas_cpu_has_rdrand())
             kok("yas", "database ready; CPU RDRAND provider enabled");
         else
             kwarn("yas", "database ready; no secure RNG, enrollment locked");
-    else
+    } else {
         kerr("yas", "initialization failed: %d", yr);
+    }
 }
     }
 }
