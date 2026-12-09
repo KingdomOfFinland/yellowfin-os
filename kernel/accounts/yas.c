@@ -262,6 +262,7 @@ yas_result_t yas_create_user(const char *username,
     r->enabled = 1;
 
     /* Construct the home path without snprintf/libc. */
+    yas_zero(home, (u32)sizeof(home));
     yas_copy(home, "/Users/", 7);
     yas_copy(home + 7, username, yas_strlen(username, YAS_USERNAME_MAX));
     home[7 + yas_strlen(username, YAS_USERNAME_MAX)] = 0;
