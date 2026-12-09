@@ -32,6 +32,7 @@
 #include "payload.h"
 #include "gfx/3d/y3d_demo.h"
 #include "feed.h"
+#include "accounts/yas.h"
 
 #define VGA_W 80
 #define VGA_H 25
@@ -472,6 +473,7 @@ static void run(char *cmd)
         kputs("3D/FPU:   3dtest, fputest\n");
         kputs("Picture:  img <path>, imgshow <path>\n");
         kputs("Debug:    crash <ud|div|gp>, mousetest, nettest\n");
+        kputs("Accounts: yasstatus\n");
 	
 	    } else if (streq(cmd, "netinfo")) {
         struct pci_device dev;
@@ -499,6 +501,21 @@ static void run(char *cmd)
             kputs("E1000 not found\n");
             kputs("Check QEMU's -nic option.\n");
         }
+
+    } else if (streq(cmd, "yasstatus")) {
+        u32 count = 0;
+        yas_result_t yr = yas_list_users(0, 0, &count);
+
+        if (yr != YAS_OK && yr != YAS_ERR_FULL) {
+            kputs("YAS: unavailable (database not initialized)\\n");
+            return;
+        }
+
+        kputs("YAS local database: ready\\n");
+        kputs("Local accounts: ");
+        kputu(count);
+        kputc('\\n');
+        kputs("Account creation: locked until a secure RNG is available\\n");
 
     } else if (streq(cmd, "ver")) {
         kputs("YellowFin OS 0.4 Beta 1.3\n");
@@ -1693,6 +1710,20 @@ void kernel_main(u32 magic, u32 mbi)
         kok("assets", "wallpapers ready");
     else
         kerr("assets", "wallpaper installation failed: %d", r);
+}
+
+/* YAS requires a mounted FTFS volume. Never substitute weak timing entropy
+   for password salts: enrollment remains disabled until a real CSPRNG exists. */
+{
+    yas_result_t yr;
+
+    yas_set_crypto(0, 0);
+    yr = yas_init();
+
+    if (yr == YAS_OK)
+        kok("yas", "local account database ready; secure RNG required for enrollment");
+    else
+        kerr("yas", "initialization failed: %d", yr);
 }
     }
 }
