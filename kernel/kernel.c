@@ -65,7 +65,22 @@ static u8 color = 0x07;
 static int con_w = VGA_W, con_h = VGA_H;   /* real console size, set in kernel_main */
 static void (*out_hook)(char);   /* when set, kputc output goes here instead of the screen */
 
-/* Optional CPU hardware RNG. No timing-based fallback. */
+/* Optional hardware RNGs: Intel RDRAND, then the PC-client TPM 1.2. */
+#define YAS_TPM_BASE       0xFED40000u
+#define YAS_TPM_ACCESS     0x0000u
+#define YAS_TPM_STS        0x0018u
+#define YAS_TPM_FIFO       0x0024u
+#define YAS_TPM_DID_VID    0x0F00u
+#define YAS_TPM_ACCESS_VALID 0x80u
+#define YAS_TPM_ACCESS_ACTIVE 0x20u
+#define YAS_TPM_ACCESS_REQUEST 0x02u
+#define YAS_TPM_STS_READY  0x40u
+#define YAS_TPM_STS_GO     0x20u
+#define YAS_TPM_STS_DATA   0x10u
+#define YAS_TPM_STS_EXPECT 0x08u
+
+static volatile u8 *const yas_tpm_regs = (volatile u8 *)YAS_TPM_BASE;
+
 static int yas_cpu_has_rdrand(void)
 {
     u32 eax = 1, ebx, ecx, edx;
@@ -73,10 +88,181 @@ static int yas_cpu_has_rdrand(void)
     (void)ebx; (void)edx;
     return (ecx & (1u << 30)) != 0;
 }
+
+static u8 yas_tpm_read8(u32 off)
+{
+    u8 v = yas_tpm_regs[off];
+    __asm__ volatile ("" : : : "memory");
+    return v;
+}
+
+static void yas_tpm_write8(u32 off, u8 v)
+{
+    __asm__ volatile ("" : : : "memory");
+    yas_tpm_regs[off] = v;
+    __asm__ volatile ("" : : : "memory");
+}
+
+static u32 yas_tpm_read32(u32 off)
+{
+    return (u32)yas_tpm_read8(off) |
+           ((u32)yas_tpm_read8(off + 1) << 8) |
+           ((u32)yas_tpm_read8(off + 2) << 16) |
+           ((u32)yas_tpm_read8(off + 3) << 24);
+}
+
+static int yas_tpm_wait_status(u8 mask, u8 wanted)
+{
+    u32 start = timer_ticks(), spins = 0;
+    for (;;) {
+        u8 v = yas_tpm_read8(YAS_TPM_STS);
+        if ((v & mask) == wanted) return 0;
+        if ((u32)(timer_ticks() - start) >= 500u || ++spins >= 50000000u)
+            return -1;
+        __asm__ volatile ("pause");
+    }
+}
+
+static int yas_tpm_wait_burst(u16 *count)
+{
+    u32 start = timer_ticks(), spins = 0;
+    for (;;) {
+        u16 n = (u16)yas_tpm_read8(YAS_TPM_STS + 1) |
+                (u16)((u16)yas_tpm_read8(YAS_TPM_STS + 2) << 8);
+        if (n) { *count = n; return 0; }
+        if ((u32)(timer_ticks() - start) >= 500u || ++spins >= 50000000u)
+            return -1;
+        __asm__ volatile ("pause");
+    }
+}
+
+static int yas_tpm_fifo_write(const u8 *data, u32 len)
+{
+    u32 done = 0;
+    while (done < len) {
+        u16 burst, n, j;
+        if (yas_tpm_wait_burst(&burst) != 0) return -1;
+        n = (u16)((len - done) < burst ? (len - done) : burst);
+        for (j = 0; j < n; j++)
+            yas_tpm_write8(YAS_TPM_FIFO, data[done++]);
+    }
+    return yas_tpm_wait_status(YAS_TPM_STS_EXPECT, 0);
+}
+
+static int yas_tpm_fifo_read(u8 *data, u32 len)
+{
+    u32 done = 0;
+    while (done < len) {
+        u16 burst, n, j;
+        if (yas_tpm_wait_status(YAS_TPM_STS_DATA, YAS_TPM_STS_DATA) != 0 ||
+            yas_tpm_wait_burst(&burst) != 0)
+            return -1;
+        n = (u16)((len - done) < burst ? (len - done) : burst);
+        for (j = 0; j < n; j++)
+            data[done++] = yas_tpm_read8(YAS_TPM_FIFO);
+    }
+    return 0;
+}
+
+static int yas_tpm_getrandom_once(u8 *out, u32 requested)
+{
+    u8 cmd[14] = {
+        0x00, 0xC1, 0x00, 0x00, 0x00, 0x0E,
+        0x00, 0x00, 0x00, 0x46,
+        0x00, 0x00, 0x00, 0x00
+    };
+    u8 hdr[10], sizebuf[4];
+    u32 response_size, result, got, i;
+    u8 access;
+    int rc = -1;
+
+    cmd[10] = (u8)(requested >> 24);
+    cmd[11] = (u8)(requested >> 16);
+    cmd[12] = (u8)(requested >> 8);
+    cmd[13] = (u8)requested;
+
+    access = yas_tpm_read8(YAS_TPM_ACCESS);
+    if (!(access & YAS_TPM_ACCESS_VALID)) return -1;
+    if (!(access & YAS_TPM_ACCESS_ACTIVE)) {
+        yas_tpm_write8(YAS_TPM_ACCESS, YAS_TPM_ACCESS_REQUEST);
+        {
+            u32 start = timer_ticks(), spins = 0;
+            for (;;) {
+                access = yas_tpm_read8(YAS_TPM_ACCESS);
+                if ((access & (YAS_TPM_ACCESS_VALID | YAS_TPM_ACCESS_ACTIVE)) ==
+                    (YAS_TPM_ACCESS_VALID | YAS_TPM_ACCESS_ACTIVE))
+                    break;
+                if ((u32)(timer_ticks() - start) >= 500u ||
+                    ++spins >= 50000000u) goto done;
+                __asm__ volatile ("pause");
+            }
+        }
+    }
+
+    yas_tpm_write8(YAS_TPM_STS, YAS_TPM_STS_READY);
+    if (yas_tpm_wait_status(YAS_TPM_STS_READY, YAS_TPM_STS_READY) != 0)
+        goto done;
+    if (yas_tpm_fifo_write(cmd, sizeof(cmd)) != 0)
+        goto done;
+
+    yas_tpm_write8(YAS_TPM_STS, YAS_TPM_STS_GO);
+    if (yas_tpm_fifo_read(hdr, sizeof(hdr)) != 0)
+        goto done;
+
+    if (hdr[0] != 0x00 || hdr[1] != 0xC4) goto done;
+    response_size = ((u32)hdr[2] << 24) | ((u32)hdr[3] << 16) |
+                    ((u32)hdr[4] << 8) | hdr[5];
+    result = ((u32)hdr[6] << 24) | ((u32)hdr[7] << 16) |
+             ((u32)hdr[8] << 8) | hdr[9];
+    if (result != 0 || response_size < 14u || response_size > 14u + requested)
+        goto done;
+
+    if (yas_tpm_fifo_read(sizebuf, sizeof(sizebuf)) != 0) goto done;
+    got = ((u32)sizebuf[0] << 24) | ((u32)sizebuf[1] << 16) |
+          ((u32)sizebuf[2] << 8) | sizebuf[3];
+    if (got > requested || got > response_size - 14u) goto done;
+    if (got && yas_tpm_fifo_read(out, got) != 0) goto done;
+    rc = (int)got;
+
+done:
+    yas_tpm_write8(YAS_TPM_STS, YAS_TPM_STS_READY);
+    yas_tpm_write8(YAS_TPM_ACCESS, 0x20u); /* relinquish locality */
+    if (rc < 0 && out)
+        for (i = 0; i < requested; i++) out[i] = 0;
+    return rc;
+}
+
+static int yas_tpm_random(u8 *out, u32 len)
+{
+    u32 done = 0;
+    if (!out || yas_tpm_read32(YAS_TPM_DID_VID) == 0xFFFFFFFFu ||
+        yas_tpm_read32(YAS_TPM_DID_VID) == 0u)
+        return -1;
+
+    while (done < len) {
+        u32 want = len - done;
+        int got, tries = 0;
+        if (want > 16u) want = 16u;
+        do {
+            got = yas_tpm_getrandom_once(out + done, want);
+        } while (got == 0 && ++tries < 5);
+        if (got <= 0) {
+            while (done) out[--done] = 0;
+            return -1;
+        }
+        done += (u32)got;
+    }
+    return 0;
+}
+
 static int yas_hardware_random(u8 *out, u32 len)
 {
     u32 i = 0;
-    if (!out || !yas_cpu_has_rdrand()) return -1;
+    if (!out) return -1;
+
+    if (!yas_cpu_has_rdrand())
+        return yas_tpm_random(out, len);
+
     while (i < len) {
         u32 value;
         unsigned char ready;
@@ -96,6 +282,15 @@ static int yas_hardware_random(u8 *out, u32 len)
         }
     }
     return 0;
+}
+
+static int yas_random_probe(void)
+{
+    u8 sample = 0;
+    int ok = yas_hardware_random(&sample, 1u) == 0;
+    volatile u8 *p = &sample;
+    *p = 0;
+    return ok;
 }
 
 /* Hardware port input */
@@ -1856,14 +2051,18 @@ void kernel_main(u32 magic, u32 mbi)
 {
     yas_result_t yr;
 
-    yas_set_crypto(yas_cpu_has_rdrand() ? yas_hardware_random : 0, 0);
+    yas_set_crypto(yas_random_probe() ? yas_hardware_random : 0, 0);
     yr = yas_init();
 
     if (yr == YAS_OK) {
-        if (yas_cpu_has_rdrand())
-            kok("yas", "database ready; CPU RDRAND provider enabled");
-        else
+        if (yas_rng_available()) {
+            if (yas_cpu_has_rdrand())
+                kok("yas", "database ready; CPU RDRAND provider enabled");
+            else
+                kok("yas", "database ready; TPM 1.2 RNG provider enabled");
+        } else {
             kwarn("yas", "database ready; no secure RNG, enrollment locked");
+        }
     } else {
         kerr("yas", "initialization failed: %d", yr);
     }
