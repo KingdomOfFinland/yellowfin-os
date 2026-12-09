@@ -65,6 +65,39 @@ static u8 color = 0x07;
 static int con_w = VGA_W, con_h = VGA_H;   /* real console size, set in kernel_main */
 static void (*out_hook)(char);   /* when set, kputc output goes here instead of the screen */
 
+/* Optional CPU hardware RNG. No timing-based fallback. */
+static int yas_cpu_has_rdrand(void)
+{
+    u32 eax = 1, ebx, ecx, edx;
+    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+    (void)ebx; (void)edx;
+    return (ecx & (1u << 30)) != 0;
+}
+static int yas_hardware_random(u8 *out, u32 len)
+{
+    u32 i = 0;
+    if (!out || !yas_cpu_has_rdrand()) return -1;
+    while (i < len) {
+        u32 value;
+        unsigned char ready;
+        u32 retries = 10;
+        do {
+            __asm__ volatile ("rdrand %0; setc %1"
+                              : "=r"(value), "=qm"(ready));
+        } while (!ready && --retries);
+        if (!ready) {
+            while (i) out[--i] = 0;
+            return -1;
+        }
+        {
+            u32 j;
+            for (j = 0; j < 4 && i < len; j++, i++)
+                out[i] = (u8)(value >> (j * 8));
+        }
+    }
+    return 0;
+}
+
 /* Hardware port input */
 static inline u8 inb(u16 port)
 {
@@ -344,6 +377,35 @@ static u8 getkey(void)
     }
 }
 
+/* Password input is masked and never enters command history. */
+static int read_secret(char *buf, int capacity)
+{
+    int len = 0;
+    if (!buf || capacity < 2) return -1;
+    buf[0] = 0;
+    for (;;) {
+        u8 c = getkey();
+        if (c == '\n') { kputc('\n'); buf[len] = 0; return len; }
+        if (c == 27) {
+            while (len) buf[--len] = 0;
+            kputs("^C\n"); return -1;
+        }
+        if (c == '\b') {
+            if (len) { buf[--len] = 0; kputs("\b \b"); }
+            continue;
+        }
+        if (c >= 32 && c < 127 && len < capacity - 1) {
+            buf[len++] = (char)c;
+            kputc('*');
+        }
+    }
+}
+static void yas_wipe_buffer(char *buf, u32 len)
+{
+    volatile char *p = (volatile char *)buf;
+    while (len--) *p++ = 0;
+}
+
 /* Compare strings */
 static int streq(const char *a, const char *b)
 {
@@ -473,7 +535,7 @@ static void run(char *cmd)
         kputs("3D/FPU:   3dtest, fputest\n");
         kputs("Picture:  img <path>, imgshow <path>\n");
         kputs("Debug:    crash <ud|div|gp>, mousetest, nettest\n");
-        kputs("Accounts: yasstatus\n");
+        kputs("Accounts: yasstatus, login, logout, whoami, useradd\n");
 	
 	    } else if (streq(cmd, "netinfo")) {
         struct pci_device dev;
@@ -515,7 +577,79 @@ static void run(char *cmd)
         kputs("Local accounts: ");
         kputu(count);
         kputc('\n');
-        kputs("Account creation: locked until a secure RNG is available\n");
+        kputs("RNG: ");
+        kputs(yas_cpu_has_rdrand() ? "CPU RDRAND available\n" : "no supported hardware RNG\n");
+        kputs("Account creation: ");
+        kputs(yas_cpu_has_rdrand() ? "available on supported CPUs" : "locked (secure RNG unavailable")\n");
+
+    } else if (streq(cmd, "login")) {
+        char username[YAS_USERNAME_MAX], password[128];
+        u32 uid;
+        int n;
+        kputs("username: ");
+        n = read_line(username, sizeof(username));
+        if (n <= 0) { kputs("login cancelled\n"); return; }
+        kputs("password: ");
+        n = read_secret(password, sizeof(password));
+        if (n < 0) { yas_wipe_buffer(password, sizeof(password)); return; }
+        if (yas_authenticate(username, password, &uid) == YAS_OK) {
+            kputs("welcome, "); kputs(username); kputs(" (uid ");
+            kputu(uid); kputs(")\n");
+        } else kputs("login failed\n");
+        yas_wipe_buffer(password, sizeof(password));
+
+    } else if (streq(cmd, "logout")) {
+        yas_logout(); kputs("logged out\n");
+
+    } else if (streq(cmd, "whoami")) {
+        u32 uid = yas_current_uid();
+        if (uid == 0xFFFFFFFFu) kputs("guest (not logged in)\n");
+        else {
+            kputs("uid "); kputu(uid);
+            kputs(yas_is_admin() ? " (administrator)\n" : " (user)\n");
+        }
+
+    } else if (streq(cmd, "useradd")) {
+        char username[YAS_USERNAME_MAX], password[128], confirm[128];
+        u32 uid, count = 0;
+        int n;
+        yas_result_t yr;
+        yas_role_t role;
+        yr = yas_list_users(0, 0, &count);
+        if (yr != YAS_OK && yr != YAS_ERR_FULL) {
+            kputs("YAS database unavailable\n"); return;
+        }
+        if (count && !yas_is_admin()) {
+            kputs("useradd: administrator login required\n"); return;
+        }
+        if (!yas_cpu_has_rdrand()) {
+            kputs("useradd: blocked; secure RNG unavailable on this CPU\n"); return;
+        }
+        kputs("new username: ");
+        n = read_line(username, sizeof(username));
+        if (n <= 0) return;
+        kputs("new password: ");
+        n = read_secret(password, sizeof(password));
+        if (n < 0) { yas_wipe_buffer(password, sizeof(password)); return; }
+        kputs("confirm password: ");
+        n = read_secret(confirm, sizeof(confirm));
+        if (n < 0 || !streq(password, confirm)) {
+            kputs("passwords do not match\n");
+            yas_wipe_buffer(password, sizeof(password));
+            yas_wipe_buffer(confirm, sizeof(confirm));
+            return;
+        }
+        role = count ? YAS_ROLE_USER : YAS_ROLE_ADMIN;
+        yr = yas_create_user(username, password, role, &uid);
+        yas_wipe_buffer(password, sizeof(password));
+        yas_wipe_buffer(confirm, sizeof(confirm));
+        if (yr == YAS_OK) {
+            kputs("created "); kputs(username);
+            kputs(count ? " (user), uid " : " (first administrator), uid ");
+            kputu(uid); kputc('\n');
+        } else {
+            kputs("useradd failed: "); kputu((u32)(-yr)); kputc('\n');
+        }
 
     } else if (streq(cmd, "ver")) {
         kputs("YellowFin OS 0.4 Beta 1.3\n");
@@ -1717,11 +1851,14 @@ void kernel_main(u32 magic, u32 mbi)
 {
     yas_result_t yr;
 
-    yas_set_crypto(0, 0);
+    yas_set_crypto(yas_cpu_has_rdrand() ? yas_hardware_random : 0, 0);
     yr = yas_init();
 
     if (yr == YAS_OK)
-        kok("yas", "local account database ready; secure RNG required for enrollment");
+        if (yas_cpu_has_rdrand())
+            kok("yas", "database ready; CPU RDRAND provider enabled");
+        else
+            kwarn("yas", "database ready; no secure RNG, enrollment locked");
     else
         kerr("yas", "initialization failed: %d", yr);
 }
