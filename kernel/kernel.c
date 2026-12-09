@@ -377,6 +377,8 @@ static u8 getkey(void)
     }
 }
 
+static int read_line(char *buf, int maxlen);
+
 /* Password input is masked and never enters command history. */
 static int read_secret(char *buf, int capacity)
 {
@@ -578,12 +580,12 @@ static void run(char *cmd)
         kputu(count);
         kputc('\n');
         kputs("RNG: ");
-        kputs(yas_cpu_has_rdrand() ? "CPU RDRAND available\n" : "no supported hardware RNG\n");
+        kputs(yas_rng_available() ? "secure RNG provider online\n" : "no secure RNG provider\n");
         kputs("Account creation: ");
-        if (yas_cpu_has_rdrand())
-            kputs("available (CPU RDRAND)\\n");
+        if (yas_rng_available())
+            kputs("available\n");
         else
-            kputs("locked (secure RNG unavailable)\\n");
+            kputs("locked (secure RNG unavailable)\n");
 
     } else if (streq(cmd, "login")) {
         char username[YAS_USERNAME_MAX], password[128];
@@ -625,8 +627,8 @@ static void run(char *cmd)
         if (count && !yas_is_admin()) {
             kputs("useradd: administrator login required\n"); return;
         }
-        if (!yas_cpu_has_rdrand()) {
-            kputs("useradd: blocked; secure RNG unavailable on this CPU\n"); return;
+        if (!yas_rng_available()) {
+            kputs("useradd: blocked; secure RNG provider unavailable\n"); return;
         }
         kputs("new username: ");
         n = read_line(username, sizeof(username));
