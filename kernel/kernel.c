@@ -117,7 +117,7 @@ static int yas_tpm_wait_status(u8 mask, u8 wanted)
     for (;;) {
         u8 v = yas_tpm_read8(YAS_TPM_STS);
         if ((v & mask) == wanted) return 0;
-        if ((u32)(timer_ticks() - start) >= 500u || ++spins >= 50000000u)
+        if ((u32)(timer_ticks() - start) >= 500u || ++spins >= 500000000u)
             return -1;
         __asm__ volatile ("nop");
     }
@@ -272,8 +272,9 @@ static int yas_hardware_random(u8 *out, u32 len)
                               : "=m"(ready), "=a"(value) : : "cc");
         } while (!ready && --retries);
         if (!ready) {
-            while (i) out[--i] = 0;
-            return -1;
+            u32 j;
+            for (j = 0; j < len; j++) out[j] = 0;
+            return yas_tpm_random(out, len);
         }
         {
             u32 j;
