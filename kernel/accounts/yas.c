@@ -384,7 +384,7 @@ int yas_is_admin(void)
 
 int yas_rng_available(void)
 {
-    return random_source != 0;
+    return random_source != 0 && password_kdf != 0;
 }
 
 
