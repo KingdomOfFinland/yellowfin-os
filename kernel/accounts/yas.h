@@ -62,6 +62,7 @@ yas_result_t yas_list_users(yas_user_t *out, u32 capacity, u32 *count_out);
 
 u32 yas_current_uid(void);
 int yas_is_admin(void);
+int yas_rng_available(void);
 void yas_logout(void);
 
 #endif
