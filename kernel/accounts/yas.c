@@ -1,4 +1,5 @@
 #include "yas.h"
+#include "yas_crypto.h"
 
 #define YAS_DB_PATH       "/System/YAS/accounts.dat"
 #define YAS_DB_MAGIC      0x31534159u /* "YAS1" */
@@ -176,7 +177,7 @@ static void copy_public_user(yas_user_t *out, const yas_db_record_t *in)
 void yas_set_crypto(yas_random_fn random_fn, yas_password_kdf_fn kdf_fn)
 {
     random_source = random_fn;
-    password_kdf = kdf_fn;
+    password_kdf = kdf_fn ? kdf_fn : yas_crypto_pbkdf2_sha256;
 }
 
 yas_result_t yas_init(void)
