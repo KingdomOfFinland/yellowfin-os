@@ -200,7 +200,8 @@ static int yas_tpm_getrandom_once(u8 *out, u32 requested)
     }
 
     yas_tpm_write8(YAS_TPM_STS, YAS_TPM_STS_READY);
-    if (yas_tpm_wait_status(YAS_TPM_STS_READY, YAS_TPM_STS_READY) != 0)
+    if (yas_tpm_wait_status(YAS_TPM_STS_READY, YAS_TPM_STS_READY) != 0 ||
+        yas_tpm_wait_status(YAS_TPM_STS_EXPECT, YAS_TPM_STS_EXPECT) != 0)
         goto done;
     if (yas_tpm_fifo_write(cmd, sizeof(cmd)) != 0)
         goto done;
@@ -220,7 +221,7 @@ static int yas_tpm_getrandom_once(u8 *out, u32 requested)
     if (yas_tpm_fifo_read(sizebuf, sizeof(sizebuf)) != 0) goto done;
     got = ((u32)sizebuf[0] << 24) | ((u32)sizebuf[1] << 16) |
           ((u32)sizebuf[2] << 8) | sizebuf[3];
-    if (got > requested || got > response_size - 14u) goto done;
+    if (got > requested || got != response_size - 14u) goto done;
     if (got && yas_tpm_fifo_read(out, got) != 0) goto done;
     rc = (int)got;
 
