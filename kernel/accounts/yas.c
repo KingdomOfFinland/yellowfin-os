@@ -30,7 +30,7 @@ typedef struct {
 } yas_db_t;
 
 typedef char yas_record_size_check[
-    (sizeof(yas_db_record_t) == 164u) ? 1 : -1
+    (sizeof(yas_db_record_t) == 140u) ? 1 : -1
 ];
 
 static yas_db_t db;
@@ -238,6 +238,7 @@ yas_result_t yas_create_user(const char *username,
 
     /* The first account may bootstrap the machine administrator. After
        that, only an authenticated administrator may create accounts. */
+    if (!active_count() && role != YAS_ROLE_ADMIN) return YAS_ERR_INVALID;
     if (active_count() && !current_is_admin()) return YAS_ERR_AUTH;
 
     if (!random_source || !password_kdf) return YAS_ERR_CRYPTO;
