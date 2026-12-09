@@ -19,6 +19,7 @@ int yas_crypto_pbkdf2_sha256(const char *password,
     const mbedtls_md_info_t *md;
     unsigned char u[YAS_PBKDF2_BLOCK_SIZE];
     unsigned char t[YAS_PBKDF2_BLOCK_SIZE];
+    unsigned char next_u[YAS_PBKDF2_BLOCK_SIZE];
     unsigned char block_salt[128];
     size_t password_len = 0;
     u32 block = 1;
@@ -60,11 +61,13 @@ int yas_crypto_pbkdf2_sha256(const char *password,
 
         for (j = 1; j < YAS_PBKDF2_ITERATIONS; j++) {
             if (mbedtls_md_hmac(md, (const unsigned char *)password,
-                                password_len, u, sizeof(u), u) != 0)
+                                password_len, u, sizeof(u), next_u) != 0)
                 goto cleanup;
 
-            for (i = 0; i < YAS_PBKDF2_BLOCK_SIZE; i++)
-                t[i] ^= u[i];
+            for (i = 0; i < YAS_PBKDF2_BLOCK_SIZE; i++) {
+                u[i] = next_u[i];
+                t[i] ^= next_u[i];
+            }
         }
 
         take = out_len - produced;
@@ -86,6 +89,7 @@ int yas_crypto_pbkdf2_sha256(const char *password,
 cleanup:
     yas_crypto_wipe(u, sizeof(u));
     yas_crypto_wipe(t, sizeof(t));
+    yas_crypto_wipe(next_u, sizeof(next_u));
     yas_crypto_wipe(block_salt, sizeof(block_salt));
 
     if (rc != 0)
