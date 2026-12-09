@@ -507,15 +507,15 @@ static void run(char *cmd)
         yas_result_t yr = yas_list_users(0, 0, &count);
 
         if (yr != YAS_OK && yr != YAS_ERR_FULL) {
-            kputs("YAS: unavailable (database not initialized)\\n");
+            kputs("YAS: unavailable (database not initialized)\n");
             return;
         }
 
-        kputs("YAS local database: ready\\n");
+        kputs("YAS local database: ready\n");
         kputs("Local accounts: ");
         kputu(count);
-        kputc('\\n');
-        kputs("Account creation: locked until a secure RNG is available\\n");
+        kputc('\n');
+        kputs("Account creation: locked until a secure RNG is available\n");
 
     } else if (streq(cmd, "ver")) {
         kputs("YellowFin OS 0.4 Beta 1.3\n");
@@ -1374,7 +1374,7 @@ void kernel_panic(const char *reason)
     color = 0x1F;                       /* white on blue */
     kclear();
 
-    kputs("\n  /\\_/\\\n");
+    kputs("\n  /\\_/\\n");
     kputs(" ( x.x )   ><(((('>   C A T Q U A R I U M\n");
     kputs("  > ^ <\n\n");
     kputs(" Kernel panic: the cat knocked over the aquarium.\n");
