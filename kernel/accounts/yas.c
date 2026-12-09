@@ -382,6 +382,11 @@ int yas_is_admin(void)
     return current_is_admin();
 }
 
+int yas_rng_available(void)
+{
+    return random_source != 0;
+}
+
 
 void yas_logout(void)
 {
