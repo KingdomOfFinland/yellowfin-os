@@ -380,12 +380,6 @@ int yas_is_admin(void)
     return current_is_admin();
 }
 
-yas_result_t yas_set_current_user(u32 uid)
-{
-    if (!initialized || find_slot_by_uid(uid) < 0) return YAS_ERR_NOT_FOUND;
-    current_uid = uid;
-    return YAS_OK;
-}
 
 void yas_logout(void)
 {
