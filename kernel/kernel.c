@@ -83,7 +83,7 @@ static int yas_hardware_random(u8 *out, u32 len)
         u32 retries = 10;
         do {
             __asm__ volatile ("rdrand %0; setc %1"
-                              : "=r"(value), "=qm"(ready));
+                              : "=&r"(value), "=qm"(ready));
         } while (!ready && --retries);
         if (!ready) {
             while (i) out[--i] = 0;
@@ -1852,7 +1852,7 @@ void kernel_main(u32 magic, u32 mbi)
 }
 
 /* YAS requires a mounted FTFS volume. Never substitute weak timing entropy
-   for password salts: enrollment remains disabled until a real CSPRNG exists. */
+   for password salts: only an explicit secure RNG provider may enable enrollment. */
 {
     yas_result_t yr;
 
