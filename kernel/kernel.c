@@ -33,6 +33,7 @@
 #include "gfx/3d/y3d_demo.h"
 #include "feed.h"
 #include "accounts/yas.h"
+#include "audio/soundblaster/sb16.h"
 
 #define VGA_W 80
 #define VGA_H 25
@@ -48,6 +49,10 @@
 
 /* special key defines */
 #define KEY_WIN  0x1001
+
+/* wav defines */
+#define WAV_BASE 0x05000000u            /* needs QEMU -m 128M or more */
+#define WAV_MAX  (32u * 1024u * 1024u)
 
 struct yf_header {
     uint32_t magic;      /* 'CORN' */
@@ -649,7 +654,7 @@ static void fetch(void)
     kputs("              OS: ");
 
     color = 0x07;
-    kputs("YellowFin OS 0.4 Beta 1.3\n");
+    kputs("YellowFin OS 0.4 Beta 2\n");
 
     color = 0x0E;
     kputs("              Arch: ");
@@ -730,11 +735,13 @@ static void run(char *cmd)
         kputs("Files:    ls, write, cat, rm, df, format, savelog\n");
         kputs("Network:  netinfo, netstat, iptest, arp_test, ping <ip>\n");
         kputs("          nslookup <name>, httpget <host> [/path]\n");
-        kputs("          rss [url]\n");
+        kputs("          rss <url>\n");
         kputs("3D/FPU:   3dtest, fputest\n");
         kputs("Picture:  img <path>, imgshow <path>\n");
         kputs("Debug:    crash <ud|div|gp>, mousetest, nettest\n");
         kputs("Accounts: yasstatus, login, logout, whoami, useradd\n");
+		kputs("Sound:    sbinfo, beep, audioinfo, play <file>\n");
+		kputs("wait for piston to come out ;)\n");
 	
 	    } else if (streq(cmd, "netinfo")) {
         struct pci_device dev;
@@ -759,9 +766,83 @@ static void run(char *cmd)
             kputu(dev.subclass);
             kputc('\n');
         } else {
-            kputs("E1000 not found\n");
+            kputs("nic not found\n");
             kputs("Check QEMU's -nic option.\n");
         }
+		
+		    } else if (streq(cmd, "sbinfo")) {
+        if (!sb16_init()) {
+            kputs("sbinfo: no Sound Blaster 16 found (QEMU: -device sb16)\n");
+        } else {
+            kinfo("sb16", "base %x, DSP %u.%u",
+                  sb16_base(), sb16_dsp_major(), sb16_dsp_minor());
+        }
+
+    } else if (streq(cmd, "beep")) {
+        if (!sb16_init()) {
+            kputs("beep: no Sound Blaster 16 found\n");
+        } else {
+            sb16_beep(440, 250);
+            sb16_beep(523, 250);
+            sb16_beep(659, 400);
+        }
+		
+    } else if (startswith(cmd, "play ")) {
+        u32 size;
+        int is_dir, n, r;
+
+        if (!sb16_init()) {
+            kputs("play: no Sound Blaster 16 found\n");
+            return;
+        }
+        sb16_stop();
+
+        if (ftfs_stat(cmd + 5, &size, &is_dir) != FTFS_OK || is_dir) {
+            kputs("play: no such file\n");
+            return;
+        }
+        if (size > WAV_MAX) {
+            kputs("play: file too big (32 MB max)\n");
+            return;
+        }
+
+        n = ftfs_read(cmd + 5, (u8 *)WAV_BASE, size);
+        if (n < 0) {
+            kputs("play: read failed\n");
+            return;
+        }
+
+        r = sb16_play_wav((const u8 *)WAV_BASE, (u32)n);
+        if (r == -2)      kputs("play: not a wav file\n");
+        else if (r == -3) kputs("play: need PCM 8/16-bit, 5000-44100 Hz\n");
+        else if (r == -4) kputs("play: card is not on IRQ5/DMA5\n");
+        else if (r < 0)   kputs("play: cannot start\n");
+        else {
+            kputs("Playing, press any key to stop\n");
+            while (sb16_stream_active()) {
+                if ((inb(0x64) & 0x21) == 0x21)   /* stray mouse byte */
+                    inb(0x60);
+                else if (key_poll())
+                    break;
+            }
+            sb16_stop();
+            kputs("done\n");
+        }
+
+    } else if (streq(cmd, "audioinfo")) {
+        static const struct pci_device_id audio_ids[] = {
+            { PCI_ANY_ID, PCI_ANY_ID, 0x04, 0x03 },   /* Intel HDA */
+            { PCI_ANY_ID, PCI_ANY_ID, 0x04, 0x01 },   /* AC97      */
+        };
+        struct pci_device dev;
+        u32 idx = 0;
+
+        if (pci_find_id(audio_ids, 2, &dev, &idx))
+            kinfo("audio", "PCI %x:%x.%x vendor %x device %x (%s)",
+                  dev.bus, dev.slot, dev.function,
+                  dev.vendor_id, dev.device_id, idx == 0 ? "HDA" : "AC97");
+        else
+            kputs("audioinfo: no PCI audio controller\n");
 
     } else if (streq(cmd, "yasstatus")) {
         u32 count = 0;
@@ -854,7 +935,7 @@ static void run(char *cmd)
         }
 
     } else if (streq(cmd, "ver")) {
-        kputs("YellowFin OS 0.4 Beta 1.3\n");
+        kputs("YellowFin OS 0.4 Beta 2.0\n");
 		kputs("Prepare for Christmas Eve!\n");
         kputs("Codename: Fish\n");
         kputs("Architecture: i686\n");
@@ -1973,7 +2054,7 @@ void kernel_main(u32 magic, u32 mbi)
     klog_set_sink(log_sink);
 	
 
-    kinfo("kernel", "Yellowfin OS 0.4 Beta 1.3 (Corn Kernel) i686");
+    kinfo("kernel", "Yellowfin OS 0.4 Beta 2 (Corn Kernel) i686");
     mem_init(magic, mbi);
     kinfo("timer", "PIT running at 100 Hz");
     klog_probe_cpu();
@@ -2046,6 +2127,16 @@ void kernel_main(u32 magic, u32 mbi)
         kok("assets", "wallpapers ready");
     else
         kerr("assets", "wallpaper installation failed: %d", r);
+}
+
+/* Install the test music. */
+{
+    int r = assets_install_music();
+
+    if (r == FTFS_OK)
+        kok("assets", "music ready");
+    else
+        kerr("assets", "music installation failed: %d", r);
 }
 
 /* YAS requires a mounted FTFS volume. Never substitute weak timing entropy

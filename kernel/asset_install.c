@@ -9,6 +9,8 @@ extern const u8 _asset_moonsky_png_start[];
 extern const u8 _asset_moonsky_png_end[];
 extern const u8 _asset_suncastle_png_start[];
 extern const u8 _asset_suncastle_png_end[];
+extern const u8 _asset_test_wav_start[];
+extern const u8 _asset_test_wav_end[];
 
 /* Copy one embedded file into FTFS as dir/name, creating the directory if needed.
    An already-installed file is left alone. */
@@ -60,4 +62,10 @@ int assets_install_wallpapers(void)
 
     return install_asset("wallpapers", "wallpapers/suncastle.png",
                          _asset_suncastle_png_start, _asset_suncastle_png_end);
+}
+
+int assets_install_music(void)
+{
+    return install_asset("music", "music/test.wav",
+                         _asset_test_wav_start, _asset_test_wav_end);
 }
