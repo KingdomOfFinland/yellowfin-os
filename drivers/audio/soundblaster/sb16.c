@@ -354,7 +354,7 @@ void sb16_stop(void)
 int sb16_play_wav(const u8 *file, u32 size)
 {
     const u8 *pcm;
-    u32 pcm_len, ch, bits, rate, phys, words;
+    u32 pcm_len = 0, ch = 0, bits = 0, rate = 0, phys, words;
     int r;
 
     if (!sb_base)
