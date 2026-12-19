@@ -26,6 +26,10 @@ int       gm45_flip_test(void);
  * (red border on the panel edges, desktop copy top-left), then restores. */
 int       gm45_native_test(void);
 
+/* Enable the tested 1366x768 panel mode for the desktop. Returns 1 on success. */
+int       gm45_native_mode(uint32_t *fb, uint32_t *width, uint32_t *height,
+                           uint32_t *pitch);
+
 uintptr_t gm45_mmio_base(void);
 uint32_t  gm45_read(uint32_t off);   /* 0xFFFFFFFF if out of range / not probed */
 
