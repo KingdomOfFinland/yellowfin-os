@@ -14,6 +14,7 @@ struct ctx_item {
     const char *label;
     int id;
     int flags;
+    const char *const *icon;   /* XPM or NULL */
 };
 
 /* items must stay valid while the menu is open (use a static array) */

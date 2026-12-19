@@ -1,6 +1,8 @@
 /* gui/widget.c - Yellowfin desktop widgets */
 #include "widget.h"
 #include "glass.h"      /* gfx_w/gfx_h/gfx_text/gfx_text_width/gfx_blend_rect, GLASS_TASKBAR_H */
+#include "widget_clock.h"
+#include "widget_weather.h"
 
 /* =====================================================================
  * ADAPTER: the only place that touches the graphics code.
@@ -317,4 +319,7 @@ void widget_init(void)
     drag_w = 0;
     for (i = 0; i < WIDGET_MAX; i++) slots[i].used = 0;
     widget_register(&widget_type_test);
+    widget_register(&widget_type_rss);      /* whatever yours is called */
+    widget_register(&widget_type_clock);    /* add this */
+	widget_register(&widget_type_weather);
 }

@@ -61,5 +61,6 @@ void      widget_text_ellipsis(int x, int y, int maxw, const char *s, unsigned i
 
 /* Built-in test widget, registered by widget_init(). */
 extern const widget_type_t widget_type_test;
+extern const widget_type_t widget_type_rss;
 
 #endif

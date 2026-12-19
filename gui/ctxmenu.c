@@ -1,12 +1,13 @@
 #include "ctxmenu.h"
 #include "glass.h"
 
-#define PADL   28     /* left gutter (room for icons later) */
-#define PADR   24
-#define PADV   4
-#define ITEM_H 24
-#define SEP_H  9
-#define SHADOW 5
+#define PADL   28     /* icon gutter */
+#define TEXTX  8      /* gap between gutter and label */
+#define PADR   28     /* room for the submenu arrow */
+#define PADV   2
+#define ITEM_H 22
+#define SEP_H  7
+#define SHADOW 4
 #define MIN_W  190
 
 #define KEY_UP   0x80
@@ -19,6 +20,82 @@ static int mx0, my0, mw, mh;
 static int is_sep(int i)     { return it[i].label == 0; }
 static int is_enabled(int i) { return !is_sep(i) && !(it[i].flags & CTXF_DISABLED); }
 static int item_h(int i)     { return is_sep(i) ? SEP_H : ITEM_H; }
+
+static const char *xpm_ico_screen[] = {
+"16 16 5 1",
+"  c None",
+"k c #2B3A4A",
+"b c #4A9BE0",
+"l c #A8D4F5",
+"g c #8A97A5",
+"                ",
+" kkkkkkkkkkkkkk ",
+" kbbbbbbbbbbbbk ",
+" kbllllbbbbbbbk ",
+" kblllbbbbbbbbk ",
+" kbllbbbbbbbbbk ",
+" kbbbbbbbbbbbbk ",
+" kbbbbbbbbbbbbk ",
+" kbbbbbbbbbbbbk ",
+" kbbbbbbbbbbbbk ",
+" kkkkkkkkkkkkkk ",
+"       kk       ",
+"       gg       ",
+"     kkkkkk     ",
+"    kggggggk    ",
+"    kkkkkkkk    "
+};
+
+static const char *xpm_ico_widgets[] = {
+"16 16 4 1",
+"  c None",
+"k c #2B3A4A",
+"t c #3FB6A8",
+"w c #FFFFFF",
+"     kkkkkk     ",
+"   kkttttttkk   ",
+"  kttwwwwwwttk  ",
+" kttwwwwwwwwttk ",
+" ktwwwwkwwwwwtk ",
+"kttwwwwkwwwwwttk",
+"ktwwwwwkwwwwwwtk",
+"ktwwwwwkkkkwwwtk",
+"ktwwwwwwwwwwwwtk",
+"kttwwwwwwwwwwttk",
+" ktwwwwwwwwwwtk ",
+" kttwwwwwwwwttk ",
+"  kttwwwwwwttk  ",
+"   kkttttttkk   ",
+"     kkkkkk     ",
+"                "
+};
+
+static const char *xpm_ico_personalize[] = {
+"16 16 7 1",
+"  c None",
+"k c #5A3B1E",
+"p c #E8C08A",
+"R c #E04040",
+"B c #3C78D8",
+"Y c #F2C94C",
+"G c #4CAF50",
+"                ",
+"     kkkkkkk    ",
+"   kkppppppppk  ",
+"  kpppppppppppk ",
+" kppRRppppBBpppk",
+"kppRRpppppBBppk ",
+"kpppppppppppppk ",
+"kppYYpppkkkppppk",
+"kppYYppkkkkkpppk",
+"kpppppppkkkkppk ",
+"kppGGpppppppppk ",
+" kpGGppppppppk  ",
+"  kppppppppkk   ",
+"   kkppppkk     ",
+"     kkkk       ",
+"                "
+};
 
 static int item_y(int i)
 {
@@ -66,7 +143,7 @@ void ctx_open(int x, int y, const struct ctx_item *items, int n)
             if (tw > maxw) maxw = tw;
         }
     }
-    mw = maxw + PADL + PADR;
+    mw = maxw + PADL + TEXTX + PADR;
     if (mw < MIN_W) mw = MIN_W;
 
     limit = (int)gfx_h() - GLASS_TASKBAR_H;
@@ -91,29 +168,123 @@ void ctx_rect(int *x, int *y, int *w, int *h)
     *h = mh + SHADOW;
 }
 
+static int lerp(int a, int b, int i, int n)
+{
+    return a + (b - a) * i / (n > 1 ? n - 1 : 1);
+}
+
+static unsigned int grad(unsigned int c0, unsigned int c1, int i, int n)
+{
+    int r = lerp((c0 >> 16) & 255, (c1 >> 16) & 255, i, n);
+    int g = lerp((c0 >> 8) & 255,  (c1 >> 8) & 255,  i, n);
+    int b = lerp(c0 & 255,         c1 & 255,         i, n);
+    return (unsigned int)((r << 16) | (g << 8) | b);
+}
+
+static int xpm_num(const char **p)
+{
+    int n = 0;
+    while (**p == ' ') (*p)++;
+    while (**p >= '0' && **p <= '9') { n = n * 10 + (**p - '0'); (*p)++; }
+    return n;
+}
+
+static int hexv(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    return (c | 32) - 'a' + 10;
+}
+
+static void draw_xpm(int x, int y, const char *const *xpm)
+{
+    const char *p = xpm[0];
+    int w = xpm_num(&p), h = xpm_num(&p), nc = xpm_num(&p), cpp = xpm_num(&p);
+    char key[32];
+    unsigned int col[32];
+    int solid[32];
+    int i, px, py, k;
+
+    if (cpp != 1 || nc > 32) return;
+
+    for (i = 0; i < nc; i++) {
+        const char *s = xpm[1 + i];
+        key[i] = s[0];
+        solid[i] = 0;
+        col[i] = 0;
+        for (s++; *s && *s != '#' && *s != 'N'; s++) ;
+        if (*s == '#') {
+            for (k = 1; k <= 6; k++)
+                col[i] = (col[i] << 4) | (unsigned int)hexv(s[k]);
+            solid[i] = 1;
+        }
+    }
+
+    for (py = 0; py < h; py++) {
+        const char *row = xpm[1 + nc + py];
+        for (px = 0; px < w && row[px]; px++)
+            for (i = 0; i < nc; i++)
+                if (row[px] == key[i]) {
+                    if (solid[i]) gfx_rect(x + px, y + py, 1, 1, col[i]);
+                    break;
+                }
+    }
+}
+
 void ctx_draw(void)
 {
-    int i;
+    int i, s;
 
     if (!is_open) return;
 
-    gfx_blend_rect(mx0 + SHADOW, my0 + SHADOW, mw, mh, 0x000000, 70);   /* shadow */
-    gfx_blend_rect(mx0, my0, mw, mh, 0xF2F7FC, 238);                    /* body */
-    gfx_frame(mx0, my0, mw, mh, 0x2A4A70);
-    gfx_frame(mx0 + 1, my0 + 1, mw - 2, mh - 2, 0xDCEBFA);
+    /* soft shadow: stacked faint layers, the body covers the inner part */
+    for (s = 1; s <= SHADOW; s++)
+        gfx_blend_rect(mx0 + s, my0 + s, mw, mh, 0x000000, 16);
+
+    /* body + border */
+    gfx_rect(mx0, my0, mw, mh, 0xF1F1F1);
+    gfx_frame(mx0, my0, mw, mh, 0x979797);
+    gfx_frame(mx0 + 1, my0 + 1, mw - 2, mh - 2, 0xFAFAFA);
+
+    /* gutter divider: gray line with a white line beside it */
+    gfx_rect(mx0 + PADL - 2, my0 + 2, 1, mh - 4, 0xE2E3E3);
+    gfx_rect(mx0 + PADL - 1, my0 + 2, 1, mh - 4, 0xFFFFFF);
 
     for (i = 0; i < count; i++) {
         int y = item_y(i);
 
         if (is_sep(i)) {
-            gfx_rect(mx0 + PADL, y + SEP_H / 2, mw - PADL - 8, 1, 0xA8BCD2);
+            gfx_rect(mx0 + PADL, y + SEP_H / 2,     mw - PADL - 3, 1, 0xE2E3E3);
+            gfx_rect(mx0 + PADL, y + SEP_H / 2 + 1, mw - PADL - 3, 1, 0xFFFFFF);
             continue;
         }
+
         if (i == hov) {
-            gfx_blend_rect(mx0 + 3, y, mw - 6, ITEM_H, 0x78B4F0, 110);
-            gfx_frame(mx0 + 3, y, mw - 6, ITEM_H, 0x8FC0F0);
+            int hx = mx0 + 2, hw = mw - 4, r;
+
+            for (r = 0; r < ITEM_H; r++)
+                gfx_rect(hx, y + r, hw, 1, grad(0xF6FAFE, 0xD9EAFB, r, ITEM_H));
+            gfx_frame(hx, y, hw, ITEM_H, 0xB8D6FB);
+            /* knock out the 4 corner pixels for the rounded look */
+            gfx_rect(hx, y, 1, 1, 0xF1F1F1);
+            gfx_rect(hx + hw - 1, y, 1, 1, 0xF1F1F1);
+            gfx_rect(hx, y + ITEM_H - 1, 1, 1, 0xF1F1F1);
+            gfx_rect(hx + hw - 1, y + ITEM_H - 1, 1, 1, 0xF1F1F1);
         }
-        gfx_text(mx0 + PADL, y + 4, it[i].label, is_enabled(i) ? 0x10243C : 0x8A9AAA);
+
+		        if (it[i].icon)
+            draw_xpm(mx0 + 5, y + 3, it[i].icon);
+	
+        gfx_text(mx0 + PADL + TEXTX, y + 4, it[i].label,
+                 is_enabled(i) ? 0x000000 : 0x6D6D6D);
+
+#ifdef CTXF_SUBMENU
+        if (it[i].flags & CTXF_SUBMENU) {
+            int cy = y + ITEM_H / 2, c;
+            for (c = 0; c < 4; c++)
+                gfx_rect(mx0 + mw - 14 + c, cy - (3 - c), 1, (3 - c) * 2 + 1,
+                         is_enabled(i) ? 0x000000 : 0x6D6D6D);
+        }
+#endif
     }
 }
 

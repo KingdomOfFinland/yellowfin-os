@@ -7,11 +7,12 @@
 #include "ui.h"
 #include "keys.h"
 #include "calc.h"
+#include "minesweeper.h"
 #include "cmd.h"
 #include "timer.h"
 #include "rtc.h"
 #include "explorer.h"
-#include "browser.h"
+#include "apps/IceFish/browser.h"
 #include "startmenu.h"
 #include "trayfly.h"
 #include "setup.h"
@@ -49,7 +50,7 @@
 
 #define DESK_DEBUG_KEYS 1 /* B = toggle hourglass, N = fake notification, W = cycle wifi icon */
 
-enum { WIN_NONE, WIN_ABOUT, WIN_FTFS, WIN_BIN, WIN_CALC, WIN_CMD, WIN_EXPL, WIN_BROWSER, WIN_SETUP };
+enum { WIN_NONE, WIN_ABOUT, WIN_FTFS, WIN_BIN, WIN_CALC, WIN_CMD, WIN_EXPL, WIN_BROWSER, WIN_SETUP, WIN_MINESWEEPER };
 enum { CUR_ARROW, CUR_HAND, CUR_BUSY };
 enum { NET_DOWN, NET_1, NET_2, NET_3, NET_4, NET_ERR, NET_WARN, NET_N };
 
@@ -354,9 +355,14 @@ static void open_win(int kind)
     else if (kind == WIN_EXPL) t = "Fish Explorer";
     else if (kind == WIN_BROWSER) t = "Yellowfin Web Browser";
     else if (kind == WIN_SETUP)   t = "Yellowfin OS Setup";
+    else if (kind == WIN_MINESWEEPER) t = "Minesweeper";
 
     if (kind == WIN_CALC)
         wm_open(kind, t, CALC_W, CALC_H);
+    else if (kind == WIN_MINESWEEPER) {
+        wm_open(kind, t, MINESWEEPER_W, MINESWEEPER_H);
+        minesweeper_reset();
+    }
     else if (kind == WIN_CMD)
         wm_open(kind, t, CMD_W, CMD_H);
     else if (kind == WIN_EXPL)
@@ -457,6 +463,7 @@ static void draw_windows(void)
         else if (w->kind == WIN_FTFS) draw_ftfs(w->x, w->y, w->h);
         else if (w->kind == WIN_BIN)  draw_bin(w->x, w->y);
         else if (w->kind == WIN_CALC) calc_draw(w->x, w->y);
+        else if (w->kind == WIN_MINESWEEPER) minesweeper_draw(w->x, w->y);
         else if (w->kind == WIN_CMD)  cmd_draw(w->x, w->y);
         else if (w->kind == WIN_EXPL) explorer_draw(w->x, w->y, w->w, w->h);
         else if (w->kind == WIN_BROWSER) browser_draw(w->x, w->y, w->w, w->h);
@@ -634,6 +641,7 @@ static void menu_run(int act, const char *fname)
     case SM_EXPL:  open_win(WIN_EXPL);  break;
     case SM_CMD:   open_win(WIN_CMD);   break;
     case SM_CALC:  open_win(WIN_CALC);  break;
+    case SM_MINESWEEPER: open_win(WIN_MINESWEEPER); break;
     case SM_ABOUT: open_win(WIN_ABOUT); break;
     case SM_BIN:   open_win(WIN_BIN);   break;
     case SM_FTFS:  open_win(WIN_FTFS);  break;
@@ -900,6 +908,20 @@ static void pointer_update(int btn)
     if (!busy_on)                                 /* hand over desktop icons and the start orb */
         cursor_set((hi >= 0 || ho) ? CUR_HAND : CUR_ARROW);
 
+    /* Right-click flags a tile in the focused Minesweeper window. */
+    if ((btn & 2) && !(oprev & 2) && !menu_open) {
+        int s = wm_top();
+        struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+        if (w && !w->minimized && w->kind == WIN_MINESWEEPER &&
+            inside(mx, my, w->x, w->y + GLASS_TITLE_H,
+                   w->w, w->h - GLASS_TITLE_H)) {
+            if (minesweeper_click(mx, my, w->x, w->y, 2))
+                redraw();
+            prev = btn;
+            return;
+        }
+    }
+
     if (pressed) {
         int tb, nx, ny, nw, nh;
 
@@ -926,6 +948,12 @@ static void pointer_update(int btn)
 
                 /* The window manager handles focus and caption controls.
                    Calculator and Explorer clicks are then sent to the focused client. */
+                if (w && !w->minimized && w->kind == WIN_MINESWEEPER &&
+                    inside(mx, my, w->x, w->y + GLASS_TITLE_H,
+                           w->w, w->h - GLASS_TITLE_H)) {
+                    if (minesweeper_click(mx, my, w->x, w->y, 1))
+                        dirty = 1;
+                }
                 if (w && !w->minimized && w->kind == WIN_CALC &&
                     inside(mx, my, w->x, w->y + GLASS_TITLE_H,
                            w->w, w->h - GLASS_TITLE_H)) {
@@ -986,6 +1014,7 @@ void desktop_run(int (*poll_key)(void))
     pk = poll_key;
     wm_init();
     calc_reset();
+    minesweeper_reset();
     cmd_reset();
     explorer_reset();
     browser_reset();
@@ -1058,6 +1087,16 @@ void desktop_run(int (*poll_key)(void))
             struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
 
             if (w && !w->minimized && w->kind == WIN_CALC && calc_key(k)) {
+                redraw();
+                continue;
+            }
+        }
+
+        /* Focused Minesweeper gets game shortcuts before shell/cursor keys. */
+        {
+            int s = wm_top();
+            struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+            if (w && !w->minimized && w->kind == WIN_MINESWEEPER && minesweeper_key(k)) {
                 redraw();
                 continue;
             }
