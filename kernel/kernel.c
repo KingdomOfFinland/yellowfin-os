@@ -744,6 +744,7 @@ static void run(char *cmd)
         kputs("Accounts: yasstatus, login, logout, whoami, useradd\n");
 		kputs("Sound:    sbinfo, beep, audioinfo, play <file>\n");
 		kputs("Storage:  ahciinfo, cdtest, eject, cdload\n");
+		kputs("Graphics: gpu native (GM45 1:1 panel test, ~6 s)\n");
 		kputs("wait for piston to come out ;)\n");
 	
 	    } else if (streq(cmd, "ahciinfo")) {
@@ -950,8 +951,8 @@ static void run(char *cmd)
         }
 
     } else if (streq(cmd, "ver")) {
-        kputs("YellowFin OS 0.4 Beta 2.0\n");
-		kputs("Prepare for Christmas Eve!\n");
+        kputs("YellowFin OS 0.4\n");
+		kputs("welcome to 0.4!\n");
         kputs("Codename: Fish\n");
         kputs("Architecture: i686\n");
         kputs("Shell: fsh\n");
@@ -1637,6 +1638,16 @@ static void run(char *cmd)
         kputc('\n');
     }
 	
+	    } else if (streq(cmd, "gpu") || startswith(cmd, "gpu ")) {
+        if (streq(cmd, "gpu native")) {
+            kputs("gpu native: showing the panel at 1:1 for about 6 s, then restoring...\n");
+            if (gm45_native_test() == 0)
+                kputs("gpu native: finished, check dmesg for \"all registers restored\".\n");
+            else
+                kputs("gpu native: aborted before changing anything, see dmesg.\n");
+        } else {
+            kputs("gpu: usage: gpu native\n");
+		}
 	} else if (streq(cmd, "rss") || startswith(cmd, "rss ")) {
     static feed_t feed;                      /* about 12 KB: keep it off the 64 KB stack */
     const char *url = "https://www.iltalehti.fi/rss.xml";
@@ -1785,6 +1796,8 @@ static void prompt(void)
 
     color = 0x0F;
 }
+
+/* shouldnt $ be # instead? i mean you do kinda operate as root, but yeah... */
 
 static void log_sink(const char *s, int level)
 {
@@ -2095,12 +2108,17 @@ void kernel_main(u32 magic, u32 mbi)
         kwarn("gm45", "probe failed; graphics registers left untouched");
     }
 
-    if (ahci_init()) {
-        kinfo("ahci", "controller initialized: %s", ahci_model());
-        if (ahci_atapi_present()) kok("ahci", "ATAPI optical drive detected");
-    } else {
-        kwarn("ahci", "not initialized: %s", ahci_error());
-    }
+if (ahci_init()) {
+    kinfo("ahci", "controller initialized: %s", ahci_model());
+
+    /* Print AHCI controller registers and detected ports. */
+    ahci_describe(rss_line);
+
+    if (ahci_atapi_present())
+        kok("ahci", "ATAPI optical drive detected");
+} else {
+    kwarn("ahci", "not initialized: %s", ahci_error());
+}
 
     {
 
