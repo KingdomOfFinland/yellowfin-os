@@ -1,6 +1,6 @@
 /* apps/widget_weather.c - weather gadget
  *
- * Background: one of weather/*.png picked from the weather (sunny, clearnight, cloudy,
+ * Background: one of weather PNG files picked from the weather (sunny, clearnight, cloudy,
  * rain, snow, thunder). Temperature: big 7-segment digits like the clock widget.
  * Data: weather.c (IP -> location -> Open-Meteo), refreshed every 15 minutes.
  *
@@ -40,7 +40,7 @@ extern void busy_end(void);
 /* ---------- FTFS image loader ---------- */
 
 static int wx_load_image(const char *path, gfx_image *img,
-                         unsigned int *px, int w, int h)
+                         uint32_t *px, int w, int h)
 {
     gfx_image decoded;
     unsigned int i;
