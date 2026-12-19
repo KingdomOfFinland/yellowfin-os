@@ -21,7 +21,7 @@ static int is_sep(int i)     { return it[i].label == 0; }
 static int is_enabled(int i) { return !is_sep(i) && !(it[i].flags & CTXF_DISABLED); }
 static int item_h(int i)     { return is_sep(i) ? SEP_H : ITEM_H; }
 
-static const char *xpm_ico_screen[] = {
+const char *const ctx_ico_screen[] = {
 "16 16 5 1",
 "  c None",
 "k c #2B3A4A",
@@ -46,7 +46,7 @@ static const char *xpm_ico_screen[] = {
 "    kkkkkkkk    "
 };
 
-static const char *xpm_ico_widgets[] = {
+const char *const ctx_ico_widgets[] = {
 "16 16 4 1",
 "  c None",
 "k c #2B3A4A",
@@ -70,7 +70,7 @@ static const char *xpm_ico_widgets[] = {
 "                "
 };
 
-static const char *xpm_ico_personalize[] = {
+const char *const ctx_ico_personalize[] = {
 "16 16 7 1",
 "  c None",
 "k c #5A3B1E",
