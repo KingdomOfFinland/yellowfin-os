@@ -35,6 +35,7 @@
 #include "accounts/yas.h"
 #include "audio/soundblaster/sb16.h"
 #include "../drivers/ahci/ahci.h"
+#include "../drivers/intel/gpu/gm45.h"
 
 #define VGA_W 80
 #define VGA_H 25
@@ -2085,6 +2086,14 @@ void kernel_main(u32 magic, u32 mbi)
     }
 
     klog_probe_pci();
+
+    /* Intel GM45 / GMA 4500MHD: read-only discovery and register dump. */
+    if (gm45_probe() == 0) {
+        gm45_status();
+        gm45_dump();
+    } else {
+        kwarn("gm45", "probe failed; graphics registers left untouched");
+    }
 
     if (ahci_init()) {
         kinfo("ahci", "controller initialized: %s", ahci_model());
