@@ -4,8 +4,7 @@
 #include <stdint.h>
 
 /*
- * Intel GM45 (GMA 4500MHD, PCI 8086:2a42) - read-only for now.
- * Deliberately no register-write function exists yet.
+ * Intel GM45 (GMA 4500MHD, PCI 8086:2a42).
  */
 
 /* Find the GPU and locate BAR0 (MMIO). Reads the VBE mode info the bootloader
