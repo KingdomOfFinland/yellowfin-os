@@ -495,6 +495,7 @@ int ahci_init(void)
 {
     uint32_t pi;
     int n;
+    int selected_disk = -1;
 #ifdef AHCI_TEST_DELAY
     delay_us(3000000);                  /* test hook: measure the delay from outside */
 #endif
@@ -559,6 +560,12 @@ int ahci_init(void)
             return 0;
         }
         read_identify();
+        selected_disk = n;
+    }
+
+    if (selected_disk >= 0) {
+        port_no = selected_disk;
+        port_is_atapi = 0;
         return 1;
     }
 
