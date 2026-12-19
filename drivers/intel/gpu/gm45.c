@@ -76,6 +76,7 @@ int gm45_probe(void)
     u16 cmd;
 
     g_mmio = 0;
+    g_native_active = 0;
     log_vbe();
 
     if (!pci_find_id(gm45_ids, 1, &g_dev, (u32 *)0)) {
