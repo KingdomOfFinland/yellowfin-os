@@ -251,7 +251,10 @@ int minesweeper_click(int mx, int my, int x, int y, int button)
         return 1;
     }
     if (game_over || board[r][c].flag || board[r][c].open) return 0;
-    if (first_click) place_mines(c, r);
+    if (first_click) {
+        place_mines(c, r);
+        start_tick = timer_seconds();
+    }
     reveal(c, r);
     check_win();
     return 1;
