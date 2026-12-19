@@ -14,6 +14,7 @@ void gfx_flip_rect(int x, int y, int w, int h);       /* only part of it */
 void gfx_capture(void);                               /* copy the real screen into the back buffer */
 
 void gfx_clear(uint32_t c);
+void gfx_pixel(int x, int y, uint32_t c);
 void gfx_rect(int x, int y, int w, int h, uint32_t c);
 void gfx_frame(int x, int y, int w, int h, uint32_t c);          /* 1px outline */
 void gfx_vgradient(int x, int y, int w, int h, uint32_t top, uint32_t bottom);
