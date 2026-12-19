@@ -34,6 +34,7 @@
 #include "feed.h"
 #include "accounts/yas.h"
 #include "audio/soundblaster/sb16.h"
+#include "../drivers/ahci/ahci.h"
 
 #define VGA_W 80
 #define VGA_H 25
@@ -741,9 +742,22 @@ static void run(char *cmd)
         kputs("Debug:    crash <ud|div|gp>, mousetest, nettest\n");
         kputs("Accounts: yasstatus, login, logout, whoami, useradd\n");
 		kputs("Sound:    sbinfo, beep, audioinfo, play <file>\n");
+		kputs("Storage:  ahciinfo, cdtest, eject, cdload\n");
 		kputs("wait for piston to come out ;)\n");
 	
-	    } else if (streq(cmd, "netinfo")) {
+	    } else if (streq(cmd, "ahciinfo")) {
+        ahci_describe(kputs);
+    } else if (streq(cmd, "cdtest")) {
+        if (!ahci_atapi_present()) kputs("No ATAPI optical drive detected.\n");
+        else if (ahci_atapi_test_unit_ready() == 0) kputs("ATAPI device is ready.\n");
+        else { kputs("ATAPI device is not ready: "); kputs(ahci_error()); kputc('\n'); }
+    } else if (streq(cmd, "eject")) {
+        if (ahci_atapi_eject() == 0) kputs("Optical tray eject command sent.\n");
+        else { kputs("Eject failed: "); kputs(ahci_error()); kputc('\n'); }
+    } else if (streq(cmd, "cdload")) {
+        if (ahci_atapi_load() == 0) kputs("Optical tray load command sent.\n");
+        else { kputs("Load failed: "); kputs(ahci_error()); kputc('\n'); }
+    } else if (streq(cmd, "netinfo")) {
         struct pci_device dev;
 
         kputs("Network device scan\n");
@@ -2071,6 +2085,13 @@ void kernel_main(u32 magic, u32 mbi)
     }
 
     klog_probe_pci();
+
+    if (ahci_init()) {
+        kinfo("ahci", "controller initialized: %s", ahci_model());
+        if (ahci_atapi_present()) kok("ahci", "ATAPI optical drive detected");
+    } else {
+        kwarn("ahci", "not initialized: %s", ahci_error());
+    }
 
     {
 
