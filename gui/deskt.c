@@ -671,11 +671,11 @@ static void menu_action(int i)
 enum { CM_REFRESH = 1, CM_WALLPAPER, CM_RESOLUTION, CM_WIDGETS, CM_WCLOSE };
 
 static const struct ctx_item desk_items[] = {
-    { "Refresh",         CM_REFRESH,    0 },
-    { 0,                 0,             0 },
-    { "Next wallpaper",  CM_WALLPAPER,  0 },
-    { "Screen resolution", CM_RESOLUTION, CTXF_DISABLED },
-    { "Widgets",         CM_WIDGETS,    0 }
+    { "Refresh",           CM_REFRESH,    0, 0 },
+    { 0,                   0,             0, 0 },
+    { "Next wallpaper",    CM_WALLPAPER,  0, ctx_ico_personalize },
+    { "Screen resolution", CM_RESOLUTION, CTXF_DISABLED, ctx_ico_screen },
+    { "Widgets",           CM_WIDGETS,    0, ctx_ico_widgets }
 };
 #define DESK_N 5
 
@@ -688,7 +688,7 @@ static int wall_i;
 #define WID_ID_BASE 100                         /* ids from here = "add widget type N" */
 
 static struct ctx_item wid_items[WIDGET_TYPES_MAX];
-static const struct ctx_item wclose_items[] = { { "Close widget", CM_WCLOSE, 0 } };
+static const struct ctx_item wclose_items[] = { { "Close widget", CM_WCLOSE, 0, 0 } };
 static int ctx_mx, ctx_my;                      /* where the desktop menu was opened */
 static widget_t *ctx_widget;                    /* widget the right-click menu belongs to */
 
@@ -699,7 +699,7 @@ static void widgets_menu(void)
     if (n > WIDGET_TYPES_MAX)
         n = WIDGET_TYPES_MAX;
     for (int i = 0; i < n; i++)
-        wid_items[i] = (struct ctx_item){ widget_type_get(i)->name, WID_ID_BASE + i, 0 };
+        wid_items[i] = (struct ctx_item){ widget_type_get(i)->name, WID_ID_BASE + i, 0, 0 };
     if (n > 0)
         ctx_open(ctx_mx, ctx_my, wid_items, n);
 }
