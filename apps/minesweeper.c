@@ -20,7 +20,7 @@ static int board_w = 9, board_h = 9, mine_total = 10;
 static int first_click, game_over, won, flags, opened;
 static int selected_c = -1, selected_r = -1;
 static unsigned start_tick, end_tick, seed, reset_id;
-static int face_x, face_y;
+
 
 static unsigned ms_rand(void)
 {
