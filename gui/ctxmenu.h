@@ -10,6 +10,10 @@
 #define CTX_OUTSIDE (-1)   /* menu was closed without a choice */
 #define CTX_STAY    (-2)   /* menu is still open */
 
+extern const char *const ctx_ico_screen[];
+extern const char *const ctx_ico_widgets[];
+extern const char *const ctx_ico_personalize[];
+
 struct ctx_item {
     const char *label;
     int id;
