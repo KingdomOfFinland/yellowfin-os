@@ -4,12 +4,12 @@
 #include <stdint.h>
 
 /*
- * Minimal AHCI (SATA) driver: polling, one port, DMA, 48-bit LBA.
+ * AHCI driver: SATA disk I/O plus initial ATAPI optical-drive packet support.
  *
  * Finds the first AHCI controller over PCI (class 01:06:01, for example the
  * Intel ICH9M 8086:2929 in the Toshiba C660), picks the first SATA hard disk
- * on it (ATAPI drives such as the DVD drive are skipped) and gives you sector
- * read/write on that disk.
+ * on it and gives you sector read/write on that disk. It also detects ATAPI
+ * optical drives and supports no-data SCSI tray-control commands.
  *
  * Needs no memory map entries: the command structures are static arrays in
  * .bss, which only works while the kernel runs with flat, identity-mapped
@@ -36,6 +36,12 @@ uint32_t    ahci_sectors(void);        /* size in 512-byte sectors (capped at 0x
 int         ahci_read(uint32_t lba, uint32_t count, void *buf);          /* 0 = ok, -1 = error */
 int         ahci_write(uint32_t lba, uint32_t count, const void *buf);   /* 0 = ok, -1 = error or refused */
 int         ahci_flush(void);          /* flush the drive's write cache */
+
+/* ATAPI optical drive controls. */
+int         ahci_atapi_present(void);
+int         ahci_atapi_test_unit_ready(void);
+int         ahci_atapi_eject(void);
+int         ahci_atapi_load(void);
 
 /* for logging: bit mask of implemented ports, and SStatus/signature of one port */
 uint32_t    ahci_ports(void);
