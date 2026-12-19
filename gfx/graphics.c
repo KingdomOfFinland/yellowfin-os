@@ -124,6 +124,13 @@ void gfx_rect(int x, int y, int w, int h, uint32_t c)
     }
 }
 
+void gfx_pixel(int x, int y, uint32_t c)
+{
+    if ((unsigned)x >= W || (unsigned)y >= H)
+        return;
+    back[(uint32_t)y * W + (uint32_t)x] = c & 0x00FFFFFFu;
+}
+
 void gfx_clear(uint32_t c)
 {
     gfx_rect(0, 0, (int)W, (int)H, c);
