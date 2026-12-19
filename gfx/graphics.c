@@ -1,4 +1,5 @@
 #include "graphics.h"
+#include "../drivers/intel/gpu/gm45.h"
 #include "font_selawik.h"
 
 #define VBE_OK    (*(volatile uint8_t  *)0x8FF0)
@@ -10,7 +11,7 @@
 #define FONT      ((const uint8_t *)0x9400)
 
 #define BACKBUF_ADDR  0x02000000u   /* 32 MiB .. 0x02384000 */
-#define CACHEBUF_ADDR 0x02400000u   /* 36 MiB .. 0x02784000 */
+#define CACHEBUF_ADDR 0x02500000u   /* 37 MiB; 5 MiB reserved from back buffer */
 
 static uint32_t *back;
 static uint32_t *cache;
@@ -51,6 +52,22 @@ static inline uint32_t blend(uint32_t d, uint32_t s, uint32_t a)
 
 int gfx_init(void)
 {
+    uint32_t native_fb, native_w, native_h, native_pitch;
+
+    back = (uint32_t *)BACKBUF_ADDR;
+    cache = (uint32_t *)CACHEBUF_ADDR;
+    cache_valid = 0;
+
+    /* Prefer the tested GM45 panel-native mode; retain VBE for other GPUs. */
+    if (gm45_native_mode(&native_fb, &native_w, &native_h, &native_pitch)) {
+        W = native_w;
+        H = native_h;
+        pitch = native_pitch;
+        bytespp = 4;
+        front = (uint8_t *)(uintptr_t)native_fb;
+        return 1;
+    }
+
     if (!VBE_OK)
         return 0;
 
@@ -58,14 +75,10 @@ int gfx_init(void)
     H = VBE_H;
     pitch = VBE_PITCH;
     bytespp = VBE_BPP / 8;
-
     if (bytespp != 3 && bytespp != 4)
         return 0;
 
     front = (uint8_t *)VBE_FB;
-    back = (uint32_t *)BACKBUF_ADDR;
-    cache = (uint32_t *)CACHEBUF_ADDR;
-    cache_valid = 0;
     return 1;
 }
 
