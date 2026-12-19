@@ -44,6 +44,7 @@ static struct pci_device g_dev;
 static uint32_t         g_gmadr;
 static uint32_t         g_vbe_lfb;
 static uint32_t         g_vbe_pitch, g_vbe_w, g_vbe_h;
+static int              g_native_active;
 
 static const struct pci_device_id gm45_ids[] = {
     { 0x8086u, 0x2A42u, PCI_ANY_CLASS, PCI_ANY_SUBCLASS },
@@ -495,4 +496,94 @@ int gm45_native_test(void)
     else
         kwarn("native", "some registers differ from the originals");
     return 0;
+}
+
+/* Permanent desktop mode: reuse BIOS-programmed panel timings, but scan out
+ * from a tested 1366x768 BGRX framebuffer in the GMADR aperture.
+ * Returns 1 and fills outputs on success; 0 leaves VBE untouched. */
+int gm45_native_mode(uint32_t *fb, uint32_t *width, uint32_t *height,
+                     uint32_t *pitch)
+{
+    uint32_t ctl, old_surf, old_stride, old_size, old_pos, old_src, old_pfit;
+    uint32_t w, h, stride, bytes, words, i;
+
+    if (!fb || !width || !height || !pitch || !g_mmio || !g_gmadr ||
+        !g_vbe_lfb || !g_vbe_pitch || !g_vbe_h)
+        return 0;
+    if (g_native_active) {
+        *fb = g_gmadr + NATIVE_OFFSET;
+        *width = 1366u;
+        *height = 768u;
+        *pitch = 5504u;
+        return 1;
+    }
+
+    ctl        = gm45_read(DSPBCNTR);
+    old_surf   = gm45_read(DSPBSURF);
+    old_stride = gm45_read(DSPBSTRIDE);
+    old_size   = gm45_read(DSPBSIZE);
+    old_pos    = gm45_read(DSPBPOS);
+    old_src    = gm45_read(PIPEBSRC);
+    old_pfit   = gm45_read(PFIT_CONTROL);
+    w = (gm45_read(PIPE_TIMING(1) + T_HTOTAL) & 0xFFFFu) + 1u;
+    h = (gm45_read(PIPE_TIMING(1) + T_VTOTAL) & 0xFFFFu) + 1u;
+
+    if (w != 1366u || h != 768u) {
+        kwarn("gm45", "native mode expected 1366x768, BIOS reports %ux%u", w, h);
+        return 0;
+    }
+
+    stride = (w * 4u + 63u) & ~63u;
+    bytes = stride * h;
+    if (!(ctl & 0x80000000u) || (ctl & (1u << 10)) ||
+        ((ctl >> 26) & 15u) != 6u) {
+        kwarn("gm45", "plane B is not enabled, linear, BGRX8888");
+        return 0;
+    }
+    if (g_vbe_lfb - g_gmadr != old_surf) {
+        kwarn("gm45", "VBE framebuffer does not match plane B surface");
+        return 0;
+    }
+    if (NATIVE_OFFSET < old_surf + g_vbe_pitch * g_vbe_h) {
+        kwarn("gm45", "native framebuffer overlaps current VBE surface");
+        return 0;
+    }
+
+    /* The 8 MiB aperture offset was page-tested by gm45_native_test(). */
+    words = bytes >> 2;
+    {
+        volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)(g_gmadr + NATIVE_OFFSET);
+        for (i = 0; i < words; i++)
+            p[i] = 0;
+    }
+
+    gpu_write(PIPEBSRC, ((w - 1u) << 16) | (h - 1u));
+    gpu_write(DSPBSTRIDE, stride);
+    gpu_write(DSPBSIZE, ((h - 1u) << 16) | (w - 1u));
+    gpu_write(DSPBPOS, 0);
+    gpu_write(PFIT_CONTROL, 0);
+    gpu_write(DSPBSURF, NATIVE_OFFSET);
+
+    if (gm45_read(PIPEBSRC) != (((w - 1u) << 16) | (h - 1u)) ||
+        gm45_read(DSPBSTRIDE) != stride ||
+        gm45_read(DSPBSIZE) != (((h - 1u) << 16) | (w - 1u)) ||
+        gm45_read(DSPBSURF) != NATIVE_OFFSET) {
+        kwarn("gm45", "native plane setup failed readback; restoring VBE plane");
+        gpu_write(PIPEBSRC, old_src);
+        gpu_write(DSPBSTRIDE, old_stride);
+        gpu_write(DSPBSIZE, old_size);
+        gpu_write(DSPBPOS, old_pos);
+        gpu_write(PFIT_CONTROL, old_pfit);
+        gpu_write(DSPBSURF, old_surf);
+        return 0;
+    }
+
+    g_native_active = 1;
+    *fb = g_gmadr + NATIVE_OFFSET;
+    *width = w;
+    *height = h;
+    *pitch = stride;
+    kok("gm45", "native desktop mode active: %ux%u pitch=%u fb=%08x",
+        w, h, stride, *fb);
+    return 1;
 }
