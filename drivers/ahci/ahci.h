@@ -47,7 +47,7 @@ int         ahci_atapi_load(void);
 uint32_t    ahci_ports(void);
 int         ahci_port_info(int port, uint32_t *ssts, uint32_t *sig);
 
-/* Prints several lines through `print`: controller, version, BIOS handoff result,
+/* Prints controller identity, CAP/GHC/PI/VS/CAP2 registers, BIOS handoff,
    every port (SATA disk / ATAPI / empty, with raw status) and the disk in use. */
 int         ahci_describe(void (*print)(const char *));
 
