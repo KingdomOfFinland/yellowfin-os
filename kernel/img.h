@@ -7,10 +7,10 @@
  * Image loader: BMP and PNG from FTFS into a gfx_image (0xAARRGGBB pixels).
  *
  * Fixed buffers (add these to the memory map):
- *   0x02800000  file buffer   4 MiB
- *   0x02C00000  pixel buffer  8 MiB  (2,097,152 pixels, e.g. 1920x1092)
- *   0x03400000  PNG work area 16 MiB (compressed + inflated data)
- *   ends at 0x04400000 (68 MiB), so QEMU needs -m 128M or more.
+ *   0x02A00000  file buffer   4 MiB
+ *   0x02F00000  pixel buffer  8 MiB  (2,097,152 pixels, e.g. 1920x1092)
+ *   0x03700000  PNG work area 16 MiB (compressed + inflated data)
+ *   ends at 0x04700000 (71 MiB), so QEMU needs -m 128M or more.
  *
  * The gfx_image returned by img_load() points into the pixel buffer and is only
  * valid until the next img_load() call.
