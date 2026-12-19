@@ -18,6 +18,7 @@ typedef struct {
 static ms_cell board[MS_MAX_H][MS_MAX_W];
 static int board_w = 9, board_h = 9, mine_total = 10;
 static int first_click, game_over, won, flags, opened;
+static int selected_c = -1, selected_r = -1;
 static unsigned start_tick, end_tick, seed, reset_id;
 static int face_x, face_y;
 
@@ -50,6 +51,7 @@ static void ms_new_game(void)
 
     first_click = 1;
     game_over = won = flags = opened = 0;
+    selected_c = selected_r = -1;
     start_tick = end_tick = timer_ticks();
     seed = timer_ticks() ^ (unsigned)(++reset_id * 0x9E3779B9u);
     if (!seed) seed = 0xA341316Cu;
@@ -185,7 +187,7 @@ void minesweeper_draw(int x, int y)
     gfx_text(x + 18, y + GLASS_TITLE_H + 12,
              "MINESWEEPER", 0x183A5B);
     gfx_text(x + 18, y + GLASS_TITLE_H + 34,
-             "F: flag selected tile   R: restart   1/2/3: difficulty", 0x48627C);
+             "Right-click / F: flag   R: restart   1/2/3: difficulty", 0x48627C);
 
     /* level selector */
     gfx_blend_rect(x + 18, y + GLASS_TITLE_H + 55, 66, 22, board_w == 9 ? 0xA9D3F5 : 0xDCE8F2, 220);
@@ -242,6 +244,8 @@ int minesweeper_click(int mx, int my, int x, int y, int button)
     c = (mx - x - MS_X) / MS_CELL;
     r = (my - y - MS_Y) / MS_CELL;
     if (!inside_board(c, r)) return 0;
+    selected_c = c;
+    selected_r = r;
     if (button == 2) {
         toggle_flag(c, r);
         return 1;
@@ -255,6 +259,10 @@ int minesweeper_click(int mx, int my, int x, int y, int button)
 
 int minesweeper_key(int key)
 {
+    if ((key == 'f' || key == 'F') && selected_c >= 0 && selected_r >= 0) {
+        toggle_flag(selected_c, selected_r);
+        return 1;
+    }
     if (key == 'r' || key == 'R') { ms_new_game(); return 1; }
     if (key == '1' || key == '2' || key == '3') {
         set_level(key - '0');
