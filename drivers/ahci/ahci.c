@@ -80,6 +80,7 @@ static void pci_write(int bus, int dev, int fn, int off, uint32_t v)
 
 typedef volatile uint32_t vu32;
 
+#define HBA_CAP   0x00
 #define HBA_GHC   0x04
 #define HBA_PI    0x0C
 #define HBA_VS    0x10
@@ -799,11 +800,27 @@ int ahci_describe(void (*print)(const char *))
     cat(e, "");
     print(line);
 
-    e = cat(line, "  version 0x");
-    e = cat_hex(e, HBA(HBA_VS), 8);
-    e = cat(e, ", CAP2 0x");
-    e = cat_hex(e, HBA(HBA_CAP2), 8);
-    e = cat(e, ", handoff: ");
+    e = cat(line, "  CAP   0x");
+    cat_hex(e, HBA(HBA_CAP), 8);
+    print(line);
+
+    e = cat(line, "  GHC   0x");
+    cat_hex(e, HBA(HBA_GHC), 8);
+    print(line);
+
+    e = cat(line, "  PI    0x");
+    cat_hex(e, HBA(HBA_PI), 8);
+    print(line);
+
+    e = cat(line, "  VS    0x");
+    cat_hex(e, HBA(HBA_VS), 8);
+    print(line);
+
+    e = cat(line, "  CAP2  0x");
+    cat_hex(e, HBA(HBA_CAP2), 8);
+    print(line);
+
+    e = cat(line, "  handoff: ");
     cat(e, handoff);
     print(line);
 
