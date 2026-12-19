@@ -505,7 +505,7 @@ int gm45_native_test(void)
 int gm45_native_mode(uint32_t *fb, uint32_t *width, uint32_t *height,
                      uint32_t *pitch)
 {
-    uint32_t ctl, old_surf, old_stride, old_size, old_pos, old_src, old_pfit;
+    uint32_t ctl, old_surf, old_stride, old_pos, old_src, old_pfit;
     uint32_t w, h, stride, bytes, words, i;
 
     if (!fb || !width || !height || !pitch || !g_mmio || !g_gmadr ||
@@ -522,7 +522,6 @@ int gm45_native_mode(uint32_t *fb, uint32_t *width, uint32_t *height,
     ctl        = gm45_read(DSPBCNTR);
     old_surf   = gm45_read(DSPBSURF);
     old_stride = gm45_read(DSPBSTRIDE);
-    old_size   = gm45_read(DSPBSIZE);
     old_pos    = gm45_read(DSPBPOS);
     old_src    = gm45_read(PIPEBSRC);
     old_pfit   = gm45_read(PFIT_CONTROL);
@@ -560,7 +559,6 @@ int gm45_native_mode(uint32_t *fb, uint32_t *width, uint32_t *height,
 
     gpu_write(PIPEBSRC, ((w - 1u) << 16) | (h - 1u));
     gpu_write(DSPBSTRIDE, stride);
-    gpu_write(DSPBSIZE, ((h - 1u) << 16) | (w - 1u));
     gpu_write(DSPBPOS, 0);
     gpu_write(PFIT_CONTROL, 0);
     gpu_write(DSPBSURF, NATIVE_OFFSET);
@@ -568,23 +566,19 @@ int gm45_native_mode(uint32_t *fb, uint32_t *width, uint32_t *height,
     {
         uint32_t rb_src = gm45_read(PIPEBSRC);
         uint32_t rb_stride = gm45_read(DSPBSTRIDE);
-        uint32_t rb_size = gm45_read(DSPBSIZE);
         uint32_t rb_surf = gm45_read(DSPBSURF);
         uint32_t ex_src = ((w - 1u) << 16) | (h - 1u);
-        uint32_t ex_size = ((h - 1u) << 16) | (w - 1u);
 
         if (rb_src != ex_src || rb_stride != stride ||
-            rb_size != ex_size || rb_surf != NATIVE_OFFSET) {
+            rb_surf != NATIVE_OFFSET) {
             kwarn("gm45", "native readback mismatch; restoring VBE plane");
             kinfo("gm45", "PIPEBSRC  got=%08x expected=%08x", rb_src, ex_src);
             kinfo("gm45", "DSPBSTRIDE got=%08x expected=%08x", rb_stride, stride);
-            kinfo("gm45", "DSPBSIZE  got=%08x expected=%08x", rb_size, ex_size);
             kinfo("gm45", "DSPBSURF  got=%08x expected=%08x", rb_surf, NATIVE_OFFSET);
             kinfo("gm45", "DSPBPOS=%08x PFIT_CONTROL=%08x",
                   gm45_read(DSPBPOS), gm45_read(PFIT_CONTROL));
             gpu_write(PIPEBSRC, old_src);
             gpu_write(DSPBSTRIDE, old_stride);
-            gpu_write(DSPBSIZE, old_size);
             gpu_write(DSPBPOS, old_pos);
             gpu_write(PFIT_CONTROL, old_pfit);
             gpu_write(DSPBSURF, old_surf);
