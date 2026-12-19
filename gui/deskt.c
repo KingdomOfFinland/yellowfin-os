@@ -908,6 +908,20 @@ static void pointer_update(int btn)
     if (!busy_on)                                 /* hand over desktop icons and the start orb */
         cursor_set((hi >= 0 || ho) ? CUR_HAND : CUR_ARROW);
 
+    /* Right-click flags a tile in the focused Minesweeper window. */
+    if ((btn & 2) && !(oprev & 2) && !menu_open) {
+        int s = wm_top();
+        struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+        if (w && !w->minimized && w->kind == WIN_MINESWEEPER &&
+            inside(mx, my, w->x, w->y + GLASS_TITLE_H,
+                   w->w, w->h - GLASS_TITLE_H)) {
+            if (minesweeper_click(mx, my, w->x, w->y, 2))
+                redraw();
+            prev = btn;
+            return;
+        }
+    }
+
     if (pressed) {
         int tb, nx, ny, nw, nh;
 
