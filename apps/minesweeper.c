@@ -52,7 +52,7 @@ static void ms_new_game(void)
     first_click = 1;
     game_over = won = flags = opened = 0;
     selected_c = selected_r = -1;
-    start_tick = end_tick = timer_ticks();
+    start_tick = end_tick = timer_seconds();
     seed = timer_ticks() ^ (unsigned)(++reset_id * 0x9E3779B9u);
     if (!seed) seed = 0xA341316Cu;
 }
@@ -101,7 +101,7 @@ static void reveal(int c, int r)
     opened++;
     if (p->mine) {
         game_over = 1;
-        end_tick = timer_ticks();
+        end_tick = timer_seconds();
         return;
     }
     if (p->count) return;
@@ -118,7 +118,7 @@ static void check_win(void)
 {
     if (!game_over && opened == board_w * board_h - mine_total) {
         won = game_over = 1;
-        end_tick = timer_ticks();
+        end_tick = timer_seconds();
     }
 }
 
@@ -134,8 +134,8 @@ static void toggle_flag(int c, int r)
 
 static int elapsed_seconds(void)
 {
-    unsigned ticks = game_over ? end_tick : timer_ticks();
-    return (int)((ticks - start_tick) / 100u);
+    unsigned seconds = game_over ? end_tick : timer_seconds();
+    return (int)(seconds - start_tick);
 }
 
 static void text_center(int x, int y, int w, const char *s, unsigned color)
