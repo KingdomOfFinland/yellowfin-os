@@ -10,8 +10,8 @@
 #define VBE_FB    (*(volatile uint32_t *)0x9028)
 #define FONT      ((const uint8_t *)0x9400)
 
-#define BACKBUF_ADDR  0x02000000u   /* 32 MiB .. 0x02384000 */
-#define CACHEBUF_ADDR 0x02500000u   /* 37 MiB; 5 MiB reserved from back buffer */
+#define BACKBUF_ADDR  0x02000000u   /* 32 MiB; reserve 5 MiB for 1366x768 */
+#define CACHEBUF_ADDR 0x02500000u   /* 37 MiB; reserve 5 MiB for 1366x768 */
 
 static uint32_t *back;
 static uint32_t *cache;
