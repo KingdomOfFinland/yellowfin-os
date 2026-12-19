@@ -110,6 +110,7 @@ typedef volatile uint32_t vu32;
 #define CMD_FRE   (1u << 4)
 #define CMD_FR    (1u << 14)
 #define CMD_CR    (1u << 15)
+#define CMD_ATAPI (1u << 24)
 
 #define TFD_ERR   (1u << 0)
 #define TFD_DRQ   (1u << 3)
@@ -133,6 +134,8 @@ static uint8_t  bounce[MAX_SECTORS * 512] __attribute__((aligned(4)));   /* for 
 
 static uint32_t abar;                  /* HBA registers (physical == virtual) */
 static int      port_no = -1;
+static int      atapi_port_no = -1;
+static int      port_is_atapi;
 static uint32_t total_sectors;
 static int      lba48;                 /* 1 = use the 48-bit (EXT) commands */
 static uint32_t ctl_id, ctl_cls;       /* PCI vendor/device and class/revision dwords */
@@ -206,6 +209,8 @@ static int port_start(void)
         err = "ahci: drive stays busy";
         return 0;
     }
+    if (port_is_atapi) PORT(PORT_CMD) |= CMD_ATAPI;
+    else PORT(PORT_CMD) &= ~CMD_ATAPI;
     PORT(PORT_CMD) |= CMD_FRE;
     PORT(PORT_CMD) |= CMD_ST;
     return 1;
@@ -496,6 +501,8 @@ int ahci_init(void)
 
     err = "";
     port_no = -1;
+    atapi_port_no = -1;
+    port_is_atapi = 0;
     total_sectors = 0;
     model[0] = 0;
     handoff = "not needed";
@@ -536,7 +543,11 @@ int ahci_init(void)
                 linknote = "link reset FAILED";
         }
 #endif
-        if (PORT(PORT_SIG) != SIG_SATA)         /* skip ATAPI (DVD) and others */
+        if (PORT(PORT_SIG) == 0xEB140101u) {
+            if (atapi_port_no < 0) atapi_port_no = n;
+            continue;
+        }
+        if (PORT(PORT_SIG) != SIG_SATA)
             continue;
 
         if (!port_stop() || !port_start()) {
@@ -554,6 +565,94 @@ int ahci_init(void)
     port_no = -1;
     err = "ahci: no SATA hard disk on the controller";
     return 0;
+}
+
+/* ---- ATAPI packet commands: no-data SCSI commands ---- */
+
+static int atapi_packet_nodata(const uint8_t *cdb)
+{
+    int disk_port = port_no, rc = -1;
+    uint32_t *hdr;
+    uint8_t *fis;
+    int j;
+
+    if (atapi_port_no < 0) { err = "ahci: no ATAPI optical drive found"; return -1; }
+    if (disk_port < 0) { err = "ahci: SATA disk port is not initialized"; return -1; }
+    if (!port_stop()) return -1;
+
+    port_no = atapi_port_no;
+    port_is_atapi = 1;
+    if (!port_start()) goto restore_disk;
+    if (!wait_clear(PORT_TFD, TFD_BSY | TFD_DRQ)) {
+        err = "ahci: ATAPI device busy";
+        goto stop_atapi;
+    }
+
+    zero(ctbl_mem, sizeof(ctbl_mem));
+    zero(clb_mem, 32);
+    hdr = (uint32_t *)clb_mem;
+    fis = ctbl_mem;
+    hdr[0] = 5u | (1u << 5); /* CFL=5, ATAPI command; no data phase */
+    hdr[1] = 0;
+    hdr[2] = (uint32_t)ctbl_mem;
+    hdr[3] = 0;
+    fis[0] = 0x27;
+    fis[1] = 0x80;
+    fis[2] = 0xA0; /* ATA PACKET */
+    fis[3] = 0;
+    for (j = 0; j < 12; j++) ctbl_mem[0x40 + j] = cdb[j];
+
+    __asm__ volatile ("" : : : "memory");
+    PORT(PORT_IS) = 0xFFFFFFFFu;
+    PORT(PORT_SERR) = 0xFFFFFFFFu;
+    PORT(PORT_CI) = 1;
+    for (int i = 0; i < SPIN * 4; i++) {
+        if (!(PORT(PORT_CI) & 1u)) break;
+        if (PORT(PORT_IS) & IS_TFES) {
+            err = "ahci: ATAPI command failed (task-file error)";
+            goto stop_atapi;
+        }
+        if (i == SPIN * 4 - 1) {
+            err = "ahci: ATAPI command timed out";
+            goto stop_atapi;
+        }
+    }
+    if (PORT(PORT_TFD) & (TFD_ERR | TFD_DF)) {
+        err = "ahci: ATAPI device reported an error";
+        goto stop_atapi;
+    }
+    rc = 0;
+
+stop_atapi:
+    if (!port_stop()) rc = -1;
+restore_disk:
+    port_no = disk_port;
+    port_is_atapi = 0;
+    if (!port_start()) {
+        err = "ahci: could not restore SATA disk port after ATAPI command";
+        port_no = -1;
+        return -1;
+    }
+    return rc;
+}
+
+int ahci_atapi_present(void) { return atapi_port_no >= 0; }
+int ahci_atapi_test_unit_ready(void)
+{
+    uint8_t cdb[12] = { 0 };
+    return atapi_packet_nodata(cdb);
+}
+int ahci_atapi_eject(void)
+{
+    uint8_t cdb[12] = { 0 };
+    cdb[0] = 0x1B; cdb[4] = 0x02;
+    return atapi_packet_nodata(cdb);
+}
+int ahci_atapi_load(void)
+{
+    uint8_t cdb[12] = { 0 };
+    cdb[0] = 0x1B; cdb[4] = 0x03;
+    return atapi_packet_nodata(cdb);
 }
 
 /* ---- sector access ---- */
