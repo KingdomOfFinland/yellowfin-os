@@ -354,9 +354,14 @@ static void open_win(int kind)
     else if (kind == WIN_EXPL) t = "Fish Explorer";
     else if (kind == WIN_BROWSER) t = "Yellowfin Web Browser";
     else if (kind == WIN_SETUP)   t = "Yellowfin OS Setup";
+    else if (kind == WIN_MINESWEEPER) t = "Minesweeper";
 
     if (kind == WIN_CALC)
         wm_open(kind, t, CALC_W, CALC_H);
+    else if (kind == WIN_MINESWEEPER) {
+        wm_open(kind, t, MINESWEEPER_W, MINESWEEPER_H);
+        minesweeper_reset();
+    }
     else if (kind == WIN_CMD)
         wm_open(kind, t, CMD_W, CMD_H);
     else if (kind == WIN_EXPL)
