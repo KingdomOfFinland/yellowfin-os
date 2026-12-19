@@ -1,7 +1,7 @@
 #include "browser.h"
 #include "graphics.h"
 #include "glass.h"
-#include "html.h"
+#include "html/html.h"
 #include "http_fetch.h"
 #include "url.h"
 

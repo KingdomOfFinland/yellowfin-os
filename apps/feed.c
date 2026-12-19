@@ -73,6 +73,16 @@ static void sink_cp(sink_t *k, unsigned cp)
     }
     if (cp < 32 || cp == 0x7F || cp == 0xAD || cp == 0x200B || cp == 0xFEFF) return;
 
+#ifndef FEED_KEEP_LATIN1
+    /* The desktop font has no accented glyphs yet (they draw as '?'), so fall back to the
+     * base letter: ä -> a, ö -> o, å -> a. Define FEED_KEEP_LATIN1 once the font has them. */
+    if (cp >= 0xC0 && cp <= 0xFF) {
+        static const char base[] =
+            "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTs"      /* 0xC0 - 0xDF */
+            "aaaaaaaceeeeiiiidnooooo/ouuuuyty";     /* 0xE0 - 0xFF */
+        tmp[tn++] = base[cp - 0xC0];
+    } else
+#endif
     if (cp < 0x7F || (cp >= 0xA1 && cp <= 0xFF)) {
         tmp[tn++] = (char)cp;
     } else {
@@ -539,13 +549,11 @@ static int dechunk(char *body, int len)
     return w;
 }
 
-int feed_fetch(const char *url, feed_t *f)
+int feed_http_fetch(const char *url, char **body, int *blen)
 {
     char cur[FEED_URL_LEN], loc[FEED_URL_LEN], next[FEED_URL_LEN];
     int hop;
 
-    f->count = 0;
-    f->title[0] = 0;
     if (str_len(url) >= FEED_URL_LEN) return FEED_ERR_REDIRECT;
     str_copy(cur, url, sizeof cur);
 
@@ -567,15 +575,29 @@ int feed_fetch(const char *url, feed_t *f)
 
         {
             char te[24];
-            char *body = hend + 4;
-            int blen = rlen - (int)(body - resp);
+            char *b = hend + 4;
+            int n = rlen - (int)(b - resp);
             if (header_value(resp, hend, "transfer-encoding:", te, sizeof te) &&
                 mem_find(te, te + str_len(te), "chunked"))
-                blen = dechunk(body, blen);
-            return feed_parse(body, blen, f);
+                n = dechunk(b, n);
+            *body = b;
+            *blen = n;
+            return 0;
         }
     }
     return FEED_ERR_REDIRECT;
+}
+
+int feed_fetch(const char *url, feed_t *f)
+{
+    char *body;
+    int blen, r;
+
+    f->count = 0;
+    f->title[0] = 0;
+    r = feed_http_fetch(url, &body, &blen);
+    if (r != 0) return r;
+    return feed_parse(body, blen, f);
 }
 
 /* ---------------------------------------------------------------------

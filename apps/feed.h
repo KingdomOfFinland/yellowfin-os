@@ -5,8 +5,10 @@
  *   if (n < 0) show(feed_error_str(n));
  *   else for (i = 0; i < f.count; i++) use(f.items[i].title, ...);
  *
- * All text comes out as plain single-byte Latin-1 (ä ö å work, curly quotes
- * and dashes become ' " -), HTML tags stripped, whitespace collapsed.
+ * All text comes out as plain single-byte text, HTML tags stripped, whitespace
+ * collapsed, curly quotes and dashes turned into ' " -. Accented letters become
+ * their base letter (ä -> a) because the desktop font has no accented glyphs yet;
+ * compile feed.c with -DFEED_KEEP_LATIN1 to keep them as Latin-1 bytes instead.
  * No libc and no malloc: fixed sizes, everything lives in the feed_t.
  */
 #ifndef FEED_H
@@ -43,6 +45,11 @@ enum {
 /* Download + parse (follows redirects). Returns item count (>= 0) or FEED_ERR_*. */
 int  feed_fetch(const char *url, feed_t *f);
 
+/* GET a URL (follows redirects, checks for 200, undoes chunked encoding) and hand back the
+ * body inside the shared receive buffer. Returns 0 or FEED_ERR_NET/HTTP/REDIRECT.
+ * The body is only valid until the next fetch. Used by feed_fetch and by weather.c. */
+int  feed_http_fetch(const char *url, char **body, int *blen);
+
 /* Parse a buffer: either a full HTTP response (headers are skipped) or bare XML.
  * Returns item count or FEED_ERR_PARSE. Does not need a trailing NUL. */
 int  feed_parse(const char *buf, int len, feed_t *f);
@@ -69,4 +76,5 @@ int  feed_http_get(const char *url, char **resp, int *len);
 /* The HTTP_* result of the last request (HTTP_OK, HTTP_ERR_DNS, HTTP_ERR_TLS, ...),
  * so the shell can explain a FEED_ERR_NET. */
 int  feed_net_result(void);
+
 #endif
