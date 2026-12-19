@@ -407,6 +407,12 @@ int gm45_native_test(void)
     kinfo("native", "panel active %ux%u stride %u bytes %u", w, h, stride, bytes);
     kinfo("native", "orig src=%08x stride=%u size=%08x pos=%08x pfit=%08x surf=%08x",
           o_src, o_stride, o_size, o_pos, o_pfit, o_surf);
+    kinfo("native", "plane B ctl=%08x (format %x, pipe select %u, tiled %u)",
+          ctl, (ctl >> 26) & 15u, (ctl >> 24) & 1u, (ctl >> 10) & 1u);
+    kinfo("native", "new framebuffer at aperture 0x%08x..0x%08x",
+          NATIVE_OFFSET, NATIVE_OFFSET + bytes);
+    if (((ctl >> 26) & 15u) != 6u)
+        kwarn("native", "plane B format is not BGRX8888, colours may look wrong");
 
     if (!(ctl & 0x80000000u) || (ctl & (1u << 10))) {
         kerr("native", "plane B is off or tiled, aborting");
