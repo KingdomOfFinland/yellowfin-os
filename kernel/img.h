@@ -16,13 +16,13 @@
  * valid until the next img_load() call.
  */
 #ifndef IMG_FILE_ADDR
-#define IMG_FILE_ADDR   0x02800000u
+#define IMG_FILE_ADDR   0x02A00000u
 #endif
 #ifndef IMG_PIXEL_ADDR
-#define IMG_PIXEL_ADDR  0x02C00000u
+#define IMG_PIXEL_ADDR  0x02F00000u
 #endif
 #ifndef IMG_WORK_ADDR
-#define IMG_WORK_ADDR   0x03400000u
+#define IMG_WORK_ADDR   0x03700000u
 #endif
 
 #define IMG_FILE_CAP    (4u  * 1024u * 1024u)
