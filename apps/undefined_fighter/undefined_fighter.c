@@ -199,7 +199,11 @@ int uf_tick(void)
 
         t->x += uf_direction * (2 + (uf_wave > 5 ? 1 : 0));
         if (t->x > uf_arena_w - 28 || t->x < 28) {
+            int j;
             uf_direction = -uf_direction;
+            for (j = 0; j < UF_TARGET_COUNT; j++)
+                if (uf_targets[j].alive)
+                    uf_targets[j].y += 16;
             break;
         }
     }
