@@ -11,7 +11,7 @@
 #include "timer.h"
 #include "rtc.h"
 #include "explorer.h"
-#include "browser.h"
+#include "../apps/IceFish/browser.h"
 #include "../apps/undefined_fighter/undefined_fighter.h"
 #include "startmenu.h"
 #include "trayfly.h"
