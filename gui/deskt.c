@@ -12,6 +12,7 @@
 #include "rtc.h"
 #include "explorer.h"
 #include "browser.h"
+#include "../apps/undefined_fighter/undefined_fighter.h"
 #include "startmenu.h"
 #include "trayfly.h"
 #include "setup.h"
@@ -49,7 +50,7 @@
 
 #define DESK_DEBUG_KEYS 1 /* B = toggle hourglass, N = fake notification, W = cycle wifi icon */
 
-enum { WIN_NONE, WIN_ABOUT, WIN_FTFS, WIN_BIN, WIN_CALC, WIN_CMD, WIN_EXPL, WIN_BROWSER, WIN_SETUP };
+enum { WIN_NONE, WIN_ABOUT, WIN_FTFS, WIN_BIN, WIN_CALC, WIN_CMD, WIN_EXPL, WIN_BROWSER, WIN_SETUP, WIN_UF };
 enum { CUR_ARROW, CUR_HAND, CUR_BUSY };
 enum { NET_DOWN, NET_1, NET_2, NET_3, NET_4, NET_ERR, NET_WARN, NET_N };
 
@@ -83,6 +84,7 @@ static int menu_open, hover_icon = -1, hover_orb, hover_item = -1;
 static int (*pk)(void);
 static int prev, want_exit;
 static int hover_cap, hover_cap_slot = -1;      /* caption button under the pointer */
+static unsigned uf_last_tick;
 
 extern int glass_hover_btn, glass_focused;      /* from glass.c (safe to repeat if glass.h has them) */
 extern void gfx_flip_rect(int x, int y, int w, int h);   /* from graphics.c */
@@ -354,6 +356,7 @@ static void open_win(int kind)
     else if (kind == WIN_EXPL) t = "Fish Explorer";
     else if (kind == WIN_BROWSER) t = "Yellowfin Web Browser";
     else if (kind == WIN_SETUP)   t = "Yellowfin OS Setup";
+    else if (kind == WIN_UF)      t = "Undefined Fighter";
 
     if (kind == WIN_CALC)
         wm_open(kind, t, CALC_W, CALC_H);
@@ -368,6 +371,11 @@ static void open_win(int kind)
     else if (kind == WIN_SETUP) {
         wm_open(kind, t, SETUP_WIN_W, SETUP_WIN_H);
         setup_open();
+    }
+    else if (kind == WIN_UF) {
+        wm_open(kind, t, 760, 520);
+        uf_open();
+        uf_last_tick = timer_ticks();
     }
     else
         wm_open(kind, t, 420, 240);
@@ -1026,6 +1034,18 @@ void desktop_run(int (*poll_key)(void))
 
         busy_tick();
 
+        /* Advance the native arcade game only while its window is focused. */
+        {
+            int s = wm_top();
+            struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+            unsigned now = timer_ticks();
+            if (w && !w->minimized && w->kind == WIN_UF &&
+                now - uf_last_tick >= 4u) {
+                uf_last_tick = now;
+                if (uf_tick()) redraw();
+            }
+        }
+
         if (widget_tick())
             redraw();
 
@@ -1050,6 +1070,16 @@ void desktop_run(int (*poll_key)(void))
             if (startmenu_searching() ||
                 !((k >= 0x80 && k <= 0x83) || k == '\n'))
                 continue;
+        }
+
+        /* The native arcade game consumes movement and fire keys before cursor emulation. */
+        {
+            int s = wm_top();
+            struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+            if (w && !w->minimized && w->kind == WIN_UF && uf_key(k)) {
+                redraw();
+                continue;
+            }
         }
 
         /* Give the focused calculator first chance to consume keyboard input. */
