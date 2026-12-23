@@ -5,7 +5,7 @@
 #include "textfield.h"
 
 /* actions returned by startmenu_act() / startmenu_key() */
-enum { SM_EXPL, SM_CMD, SM_CALC, SM_INST, SM_ABOUT, SM_BIN, SM_FTFS, SM_EXIT,
+enum { SM_EXPL, SM_CMD, SM_CALC, SM_INST, SM_ABOUT, SM_BIN, SM_FTFS, SM_EXIT, SM_UF,
        SM_FILE /* a file search result: name from startmenu_file_name() */ };
 
 /* extra keys deskt.c translates for the menu (Enter is '\n', Esc is 27) */
