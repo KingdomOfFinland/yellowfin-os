@@ -469,6 +469,7 @@ static void draw_windows(void)
         else if (w->kind == WIN_EXPL) explorer_draw(w->x, w->y, w->w, w->h);
         else if (w->kind == WIN_BROWSER) browser_draw(w->x, w->y, w->w, w->h);
 		else if (w->kind == WIN_SETUP) setup_draw(w->x, w->y + GLASS_TITLE_H, w->w, w->h - GLASS_TITLE_H);
+        else if (w->kind == WIN_UF) uf_draw(w->x, w->y, w->w, w->h);
     }
 
     glass_focused = 1;                           /* leave defaults for other glass_window users */
@@ -647,6 +648,7 @@ static void menu_run(int act, const char *fname)
     case SM_FTFS:  open_win(WIN_FTFS);  break;
     case SM_EXIT:  want_exit = 1;       break;
 	case SM_INST:  open_win(WIN_SETUP); break;
+    case SM_UF:    open_win(WIN_UF); break;
     case SM_FILE:
         open_win(WIN_EXPL);
 #if EXPLORER_OPEN_FILE
