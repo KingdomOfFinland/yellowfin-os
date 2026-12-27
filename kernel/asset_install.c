@@ -69,3 +69,17 @@ int assets_install_music(void)
     return install_asset("music", "music/test.wav",
                          _asset_test_wav_start, _asset_test_wav_end);
 }
+
+extern const u8 _asset_koala_jpg_start[], _asset_koala_jpg_end[];
+extern const u8 _asset_majakka_jpg_start[], _asset_majakka_jpg_end[];
+
+int assets_install_pix(void)
+{
+    int r = install_asset("pix", "pix/koala.jpg",
+                          _asset_koala_jpg_start, _asset_koala_jpg_end);
+    if (r != FTFS_OK)
+        return r;
+
+    return install_asset("pix", "pix/majakka.jpg",
+                         _asset_majakka_jpg_start, _asset_majakka_jpg_end);
+}
