@@ -18,6 +18,7 @@
 #include "setup.h"
 #include "ctxmenu.h"
 #include "widget.h"
+#include "flip3d.h"
 #include "assets/icons/cursors/cursor.xpm"
 #include "assets/icons/cursors/hand.xpm"
 #include "assets/icons/cursors/busy_frames/busyf1.xpm"
@@ -445,6 +446,26 @@ static void draw_bin(int x, int y)
              "(rm deletes files directly for now)", 0x2A5A8A);
 }
 
+/* draw one window */
+static void draw_one(int s, int top)
+{
+    struct wm_win *w = wm_get(s);
+
+    glass_focused = (s == top);
+    glass_hover_btn = (s == hover_cap_slot) ? hover_cap : 0;
+    glass_window(w->x, w->y, w->w, w->h, w->title);
+
+    if (w->kind == WIN_ABOUT)     draw_about(w->x, w->y);
+    else if (w->kind == WIN_FTFS) draw_ftfs(w->x, w->y, w->h);
+    else if (w->kind == WIN_BIN)  draw_bin(w->x, w->y);
+    else if (w->kind == WIN_CALC) calc_draw(w->x, w->y);
+    else if (w->kind == WIN_CMD)  cmd_draw(w->x, w->y);
+    else if (w->kind == WIN_EXPL) explorer_draw(w->x, w->y, w->w, w->h);
+    else if (w->kind == WIN_BROWSER) browser_draw(w->x, w->y, w->w, w->h);
+    else if (w->kind == WIN_SETUP) setup_draw(w->x, w->y + GLASS_TITLE_H, w->w, w->h - GLASS_TITLE_H);
+    else if (w->kind == WIN_UF) uf_draw(w->x, w->y, w->w, w->h);
+}
+
 /* draw every open window, back to front */
 static void draw_windows(void)
 {
@@ -452,28 +473,70 @@ static void draw_windows(void)
 
     for (int n = 0; n < wm_nz(); n++) {
         int s = wm_z(n);
-        struct wm_win *w = wm_get(s);
 
-        if (w->minimized)
-            continue;
-
-        glass_focused = (s == top);
-        glass_hover_btn = (s == hover_cap_slot) ? hover_cap : 0;
-        glass_window(w->x, w->y, w->w, w->h, w->title);
-
-        if (w->kind == WIN_ABOUT)     draw_about(w->x, w->y);
-        else if (w->kind == WIN_FTFS) draw_ftfs(w->x, w->y, w->h);
-        else if (w->kind == WIN_BIN)  draw_bin(w->x, w->y);
-        else if (w->kind == WIN_CALC) calc_draw(w->x, w->y);
-        else if (w->kind == WIN_CMD)  cmd_draw(w->x, w->y);
-        else if (w->kind == WIN_EXPL) explorer_draw(w->x, w->y, w->w, w->h);
-        else if (w->kind == WIN_BROWSER) browser_draw(w->x, w->y, w->w, w->h);
-		else if (w->kind == WIN_SETUP) setup_draw(w->x, w->y + GLASS_TITLE_H, w->w, w->h - GLASS_TITLE_H);
-        else if (w->kind == WIN_UF) uf_draw(w->x, w->y, w->w, w->h);
+        if (!wm_get(s)->minimized)
+            draw_one(s, top);
     }
 
     glass_focused = 1;                           /* leave defaults for other glass_window users */
     glass_hover_btn = 0;
+}
+
+/* ---- Flip 3D (Win+Tab) ---- */
+
+static void redraw(void);
+
+static int flip_on, flip_front, flip_count, flip_grid;
+
+static void flip_show(void)
+{
+    mouse_cursor_hide();
+    glass_wallpaper();
+    if (flip_grid) {
+        draw_windows();
+        alttab_draw(flip_front, flip_count, wm_get(flip3d_slot(flip_front))->title);
+    } else {
+        gfx_blend_rect(0, 0, (int)gfx_w(), (int)gfx_h(), 0x000000, 120);
+        flip3d_draw(flip_front, flip_count);
+    }
+    gfx_flip();
+    mouse_cursor_show();
+}
+
+static void flip_start(void)
+{
+    int top = wm_top();
+
+    flip_count = wm_nz() < FLIP_MAX ? wm_nz() : FLIP_MAX;
+    if (flip_count < 1)
+        return;
+
+    flip3d_reset();
+    for (int i = 0; i < flip_count; i++) {
+        int s = wm_z(wm_nz() - 1 - i);           /* 0 = topmost */
+        struct wm_win *w = wm_get(s);
+
+        glass_wallpaper();
+        draw_one(s, top);
+        flip3d_capture(i, s, w->x, w->y, w->w, w->h);
+    }
+    glass_focused = 1;
+    glass_hover_btn = 0;
+
+    flip_on = 1;
+    flip_front = 0;
+}
+
+static void flip_end(int pick)
+{
+    flip_on = 0;
+    if (pick) {
+        int s = flip3d_slot(flip_front);
+
+        wm_get(s)->minimized = 0;
+        wm_raise(s);
+    }
+    redraw();
 }
 
 /* shorten a title with "..." until it fits maxw pixels */
@@ -673,7 +736,7 @@ static void menu_action(int i)
 enum { CM_REFRESH = 1, CM_WALLPAPER, CM_RESOLUTION, CM_WIDGETS, CM_WCLOSE };
 
 static const struct ctx_item desk_items[] = {
-    { "Refresh",         CM_REFRESH,    0 },
+    { "Refresh", CM_REFRESH, 0, 0 },
     { 0,                 0,             0 },
     { "Next wallpaper",  CM_WALLPAPER,  0 },
     { "Screen resolution", CM_RESOLUTION, CTXF_DISABLED },
@@ -690,7 +753,7 @@ static int wall_i;
 #define WID_ID_BASE 100                         /* ids from here = "add widget type N" */
 
 static struct ctx_item wid_items[WIDGET_TYPES_MAX];
-static const struct ctx_item wclose_items[] = { { "Close widget", CM_WCLOSE, 0 } };
+static const struct ctx_item wclose_items[] = { { "Close widget", CM_WCLOSE, 0, 0 } };
 static int ctx_mx, ctx_my;                      /* where the desktop menu was opened */
 static widget_t *ctx_widget;                    /* widget the right-click menu belongs to */
 
@@ -701,7 +764,7 @@ static void widgets_menu(void)
     if (n > WIDGET_TYPES_MAX)
         n = WIDGET_TYPES_MAX;
     for (int i = 0; i < n; i++)
-        wid_items[i] = (struct ctx_item){ widget_type_get(i)->name, WID_ID_BASE + i, 0 };
+		wid_items[i] = (struct ctx_item){ widget_type_get(i)->name, WID_ID_BASE + i, 0, 0 };
     if (n > 0)
         ctx_open(ctx_mx, ctx_my, wid_items, n);
 }
@@ -1031,8 +1094,10 @@ void desktop_run(int (*poll_key)(void))
         if (want_exit)
             break;
 
-        if (mouse_poll())
-            pointer_update(mouse_buttons());
+        if (mouse_poll()) {
+            if (flip_on) mouse_cursor_update();
+            else         pointer_update(mouse_buttons());
+        }
 
         busy_tick();
 
@@ -1041,21 +1106,37 @@ void desktop_run(int (*poll_key)(void))
             int s = wm_top();
             struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
             unsigned now = timer_ticks();
-            if (w && !w->minimized && w->kind == WIN_UF &&
+            if (!flip_on && w && !w->minimized && w->kind == WIN_UF &&
                 now - uf_last_tick >= 4u) {
                 uf_last_tick = now;
                 if (uf_tick()) redraw();
             }
         }
 
-        if (widget_tick())
+        if (!flip_on && widget_tick())
             redraw();
 
-        if (clock_tick())
+        if (!flip_on && clock_tick())
             redraw_tray();
 
         k = poll_key();
         if (k <= 0)
+            continue;
+
+        if (k == KEY_FLIP || k == KEY_ALTTAB) {
+            if (!flip_on) { menu_set(0); flip_grid = (k == KEY_ALTTAB); flip_start(); }
+            if (flip_on) {
+                flip_front = (flip_front + 1) % flip_count;
+                flip_show();
+            }
+            continue;
+        }
+        if (flip_on) {
+            if (k == (flip_grid ? KEY_ALTTAB_END : KEY_FLIP_END)) flip_end(1);
+            else if (k == 27)      flip_end(0);
+            continue;
+        }
+        if (k == KEY_FLIP_END || k == KEY_ALTTAB_END)
             continue;
 
         if (menu_open) {
