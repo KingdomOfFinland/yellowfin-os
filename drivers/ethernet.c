@@ -36,9 +36,19 @@ static int load_mac(void)
 
 int ethernet_get_mac(u8 mac[ETH_ALEN])
 {
-    if (!load_mac())
+    if (!mac) {
+        kwarn("ethernet", "ethernet_get_mac received a null buffer", 0);
         return 0;
+    }
+
+    if (!load_mac()) {
+        kwarn("ethernet", "MAC load failed; e1000_ready=%u", e1000_is_ready());
+        return 0;
+    }
+
     eth_copy(mac, my_mac, ETH_ALEN);
+    kinfo("ethernet", "MAC read successfully: %02x:%02x:%02x:%02x:%02x:%02x",
+          mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     return 1;
 }
 
