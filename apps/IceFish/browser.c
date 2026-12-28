@@ -12,6 +12,7 @@ static char page_title[96];
 static char status_text[96];
 
 static int page_height;
+static int layout_width;
 static int address_focus;
 static int page_scroll;
 static int page_loaded;
@@ -86,6 +87,7 @@ static void browser_load(void)
 
     web_set_plain(0);
     page_height = web_layout(760, &browser_metrics);
+    layout_width = 760;
     b_copy(page_title, sizeof(page_title), web_title());
 
     if (web_truncated())
@@ -139,6 +141,7 @@ static int ui_nav_y, ui_tabs_y, ui_addr_y, ui_book_y;
 static int ui_addr_x, ui_addr_w, ui_go_x;
 static int ui_back_x, ui_forward_x, ui_reload_x, ui_home_x;
 static int ui_bookmark_x, ui_bookmark_w;
+static int ui_body_y, ui_body_h;
 
 static void browser_button(int x, int y, int w, const char *label, int enabled)
 {
@@ -204,6 +207,8 @@ void browser_draw(int x, int y, int w, int h)
 
     body_y = ui_book_y + 29;
     body_h = y + h - 29 - body_y;
+    ui_body_y = body_y;
+    ui_body_h = body_h;
     if (body_h < 40) body_h = 40;
 
     gfx_rect(x + 1, body_y, w - 2, body_h, 0xFFFFFF);
@@ -218,6 +223,11 @@ void browser_draw(int x, int y, int w, int h)
         content_x = left + 12;
         content_y = body_y + 38;
         visible_h = body_h - 44;
+        if (layout_width != w - 44) {
+            layout_width = w - 44;
+            page_height = web_layout(layout_width, &browser_metrics);
+            b_copy(page_title, sizeof(page_title), web_title());
+        }
         gfx_text(content_x, body_y + 8,
                  page_title[0] ? page_title : address, 0x183D60);
         gfx_blend_rect(content_x, body_y + 29, w - 52, 1, 0x8AAAC8, 150);
@@ -296,6 +306,28 @@ int browser_click(int mx, int my, int x, int y, int w, int h)
         address_focus = 0;
         browser_load();
         return 1;
+    }
+
+    if (my >= ui_body_y + 30 && my < ui_body_y + ui_body_h - 2 &&
+        mx >= x + 1 && mx < x + w - 1 && page_loaded) {
+        int link = web_hit_link(mx - (left + 12),
+                                my - (ui_body_y + 38) + page_scroll);
+        if (link >= 0) {
+            const char *href = web_link_href(link);
+            char base[URL_MAX], target[URL_MAX];
+            b_copy(base, sizeof(base), address);
+            if (web_base()[0] &&
+                url_resolve(address, web_base(), target, sizeof(target)) == 0)
+                b_copy(base, sizeof(base), target);
+            if (href[0] == '#') {
+                int ay = web_anchor_y(href + 1);
+                if (ay >= 0) page_scroll = ay;
+            } else if (url_resolve(base, href, target, sizeof(target)) == 0) {
+                b_copy(address, sizeof(address), target);
+                browser_load();
+            }
+            return 1;
+        }
     }
 
     if (my >= ui_tabs_y && my < ui_tabs_y + 29)
