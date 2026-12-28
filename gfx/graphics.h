@@ -14,7 +14,6 @@ void gfx_flip_rect(int x, int y, int w, int h);       /* only part of it */
 void gfx_capture(void);                               /* copy the real screen into the back buffer */
 
 void gfx_clear(uint32_t c);
-void gfx_pixel(int x, int y, uint32_t c);
 void gfx_rect(int x, int y, int w, int h, uint32_t c);
 void gfx_frame(int x, int y, int w, int h, uint32_t c);          /* 1px outline */
 void gfx_vgradient(int x, int y, int w, int h, uint32_t top, uint32_t bottom);
@@ -29,6 +28,7 @@ void gfx_blit(const gfx_image *im, int x, int y);
 void gfx_blit_scaled(const gfx_image *im, int x, int y, int w, int h);
 void gfx_getrect(int x, int y, int w, int h, uint32_t *buf);        /* save back buffer pixels */
 void gfx_putrect(int x, int y, int w, int h, const uint32_t *buf);  /* restore them */
+int gfx_set_mode(int w, int h);
 
 int  xpm_load(gfx_image *out, const char *const *xpm, uint32_t *buf, int cap);
 

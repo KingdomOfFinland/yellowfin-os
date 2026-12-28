@@ -10,8 +10,8 @@
 #define VBE_FB    (*(volatile uint32_t *)0x9028)
 #define FONT      ((const uint8_t *)0x9400)
 
-#define BACKBUF_ADDR  0x02000000u   /* 32 MiB; reserve 5 MiB for 1366x768 */
-#define CACHEBUF_ADDR 0x02500000u   /* 37 MiB; reserve 5 MiB for 1366x768 */
+#define BACKBUF_ADDR  0x02000000u
+#define CACHEBUF_ADDR 0x02500000u
 
 static uint32_t *back;
 static uint32_t *cache;
@@ -392,4 +392,42 @@ void gfx_blit_scaled(const gfx_image *im, int x, int y, int w, int h)
             }
         }
     }
+}
+
+static void bga_write(uint16_t i, uint16_t v)
+{
+    __asm__ volatile ("outw %0, %1" : : "a"(i), "Nd"((uint16_t)0x1CE));
+    __asm__ volatile ("outw %0, %1" : : "a"(v), "Nd"((uint16_t)0x1CF));
+}
+
+static uint16_t bga_read(uint16_t i)
+{
+    uint16_t v;
+    __asm__ volatile ("outw %0, %1" : : "a"(i), "Nd"((uint16_t)0x1CE));
+    __asm__ volatile ("inw %1, %0" : "=a"(v) : "Nd"((uint16_t)0x1CF));
+    return v;
+}
+
+int gfx_set_mode(int w, int h)
+{
+    if ((bga_read(0) & 0xFFF0) != 0xB0C0)      /* not QEMU/Bochs VGA */
+        return 0;
+    bga_write(4, 0);
+    bga_write(1, w);
+    bga_write(2, h);
+    bga_write(3, 32);
+    bga_write(4, 0x41);
+    W = bga_read(1);
+    H = bga_read(2);
+    bytespp = 4;
+    pitch = bga_read(6) * 4;
+    if (W * H * 4 > 0x400000u) {               /* needs bigger buffers */
+        back  = (uint32_t *)0x0A000000u;       /* needs 192 MB+ of RAM */
+        cache = (uint32_t *)0x0A800000u;
+    } else {
+        back  = (uint32_t *)BACKBUF_ADDR;
+        cache = (uint32_t *)CACHEBUF_ADDR;
+    }
+    cache_valid = 0;
+    return 1;
 }
