@@ -34,6 +34,7 @@
 #include "feed.h"
 #include "accounts/yas.h"
 #include "audio/soundblaster/sb16.h"
+#include "jpg.h"
 #include "../drivers/ahci/ahci.h"
 #include "../drivers/intel/gpu/gm45.h"
 
@@ -51,6 +52,12 @@
 
 /* special key defines */
 #define KEY_WIN  0x1001
+#define KEY_FLIP     0x1002
+#define KEY_FLIP_END 0x1003
+#define KEY_ALTTAB     0x1004
+#define KEY_ALTTAB_END 0x1005
+#define KEY_RUN 0x1006
+#define KEY_DESK 0x1007
 
 /* wav defines */
 #define WAV_BASE 0x05000000u            /* needs QEMU -m 128M or more */
@@ -522,6 +529,8 @@ static int is_letter(u8 c)
 static int key_poll(void)
 {
     static int shift = 0, altgr = 0, caps = 0, ext = 0;
+    static int win = 0, flipped = 0;
+    static int alt = 0, tabbed = 0;
     u8 st = inb(0x64), sc, code, base, c;
     int release, was_ext, upper;
 
@@ -539,9 +548,26 @@ static int key_poll(void)
 
     if (!was_ext && (code == 0x2A || code == 0x36)) { shift = !release; return 0; }
     if (was_ext && code == 0x38) { altgr = !release; return 0; }
-	if (sc == 0x5B || sc == 0x5C) return KEY_WIN;
+    if (was_ext && (code == 0x5B || code == 0x5C)) {
+        if (!release) { win = 1; return 0; }      /* act on release, like Windows */
+        if (!win) return 0;
+        win = 0;
+        if (flipped) { flipped = 0; return KEY_FLIP_END; }
+        return KEY_WIN;
+    }
+    if (win && code == 0x0F && !release) { flipped = 1; return KEY_FLIP; }
+    if (!was_ext && code == 0x38) {               /* left Alt */
+        alt = !release;
+        if (release && tabbed) { tabbed = 0; return KEY_ALTTAB_END; }
+        return 0;
+    }
+    if (alt && code == 0x0F && !release) { tabbed = 1; return KEY_ALTTAB; }
     if (!was_ext && code == 0x3A && !release) { caps = !caps; return 0; }
     if (release) return 0;
+	
+	if (win && code == 0x13 && !release) { flipped = 1; return KEY_RUN; }
+	
+	if (win && code == 0x20 && !release) { flipped = 1; return KEY_DESK; }
 
     if (was_ext) {
         switch (code) {
@@ -656,7 +682,7 @@ static void fetch(void)
     kputs("              OS: ");
 
     color = 0x07;
-    kputs("YellowFin OS 0.4 Beta 2\n");
+    kputs("YellowFinOS 0.4\n");
 
     color = 0x0E;
     kputs("              Arch: ");
@@ -1226,7 +1252,7 @@ static void run(char *cmd)
             return;
         }
 
-        kputs("Starting Yellowfin 3D test...\n");
+        kputs("Starting YellowFin 3D test...\n");
 
         last_tick = timer_ticks();
 
@@ -2082,7 +2108,7 @@ void kernel_main(u32 magic, u32 mbi)
     klog_set_sink(log_sink);
 	
 
-    kinfo("kernel", "Yellowfin OS 0.4 Beta 2 (Corn Kernel) i686");
+    kinfo("kernel", "Yellowfin OS 0.4 (Corn Kernel) i686");
     mem_init(magic, mbi);
     kinfo("timer", "PIT running at 100 Hz");
     klog_probe_cpu();
@@ -2186,6 +2212,10 @@ if (ahci_init()) {
     else
         kerr("assets", "music installation failed: %d", r);
 }
+
+int r_pix = assets_install_pix();
+if (r_pix == FTFS_OK) kok("assets", "pix ready");
+else                  kerr("assets", "pix installation failed: %d", r_pix);
 
 /* YAS requires a mounted FTFS volume. Never substitute weak timing entropy
    for password salts: only an explicit secure RNG provider may enable enrollment. */
