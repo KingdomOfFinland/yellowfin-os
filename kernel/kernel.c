@@ -1291,12 +1291,16 @@ static void run(char *cmd)
     int found = 0;
     u32 start;
 
-    static const u8 mac[6] = {
-        0x52, 0x54, 0x00, 0x12, 0x34, 0x56
-    };
+    u8 mac[6];
 
     if (!e1000_is_ready()) {
         kputs("e1000 is not initialized.\n");
+        return;
+    }
+
+    /* Use the MAC actually assigned to this NIC, not a hardcoded example. */
+    if (!ethernet_get_mac(mac)) {
+        kputs("Could not read the NIC MAC address.\n");
         return;
     }
 
