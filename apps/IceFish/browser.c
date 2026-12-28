@@ -1,25 +1,17 @@
 #include "browser.h"
 #include "graphics.h"
 #include "glass.h"
-#include "html/html.h"
+#include "../../drivers/web/web.h"
 #include "http_fetch.h"
 #include "url.h"
 
-#define BROWSER_HTML_CAP  49152
-#define BROWSER_TEXT_CAP  24576
 #define BROWSER_URL_CAP   URL_MAX
-#define BROWSER_LINE_CAP  192
 
-static char page_html[BROWSER_HTML_CAP];
-static char page_text[BROWSER_TEXT_CAP];
 static char address[BROWSER_URL_CAP];
 static char page_title[96];
 static char status_text[96];
 
-static unsigned html_used;
-static unsigned text_used;
-static int html_overflow;
-static int text_overflow;
+static int page_height;
 static int address_focus;
 static int page_scroll;
 static int page_loaded;
@@ -46,43 +38,39 @@ static void b_copy(char *d, unsigned cap, const char *s)
 
 static void browser_sink(const u8 *data, u16 length)
 {
-    unsigned i;
-    for (i = 0; i < length; i++) {
-        if (html_used + 1 >= BROWSER_HTML_CAP) {
-            html_overflow = 1;
-            break;
-        }
-        page_html[html_used++] = (char)data[i];
-    }
-    page_html[html_used] = 0;
+    web_feed(data, length);
 }
 
-static void text_sink(char c)
+
+static int browser_text_width(const char *s, int len, int style, int size)
 {
-    if (text_used + 1 >= BROWSER_TEXT_CAP) {
-        text_overflow = 1;
-        return;
-    }
-    page_text[text_used++] = c;
-    page_text[text_used] = 0;
+    char tmp[256];
+    int i;
+    (void)style;
+    (void)size;
+    if (len > 255) len = 255;
+    for (i = 0; i < len; i++) tmp[i] = s[i];
+    tmp[len] = 0;
+    return gfx_text_width(tmp);
 }
 
-static void title_sink(const char *title)
+static int browser_line_height(int style, int size)
 {
-    b_copy(page_title, sizeof(page_title), title);
+    (void)style;
+    return size >= 3 ? 26 : (size == 2 ? 22 : 19);
 }
+
+static const web_metrics_t browser_metrics = {
+    browser_text_width, browser_line_height, 16, 16, 0, 3
+};
 
 static void browser_load(void)
 {
     http_info_t info;
     int r;
 
-    html_used = 0;
-    text_used = 0;
-    html_overflow = 0;
-    text_overflow = 0;
-    page_html[0] = 0;
-    page_text[0] = 0;
+    web_begin();
+    page_height = 0;
     page_title[0] = 0;
     page_scroll = 0;
     page_error = 0;
@@ -96,17 +84,12 @@ static void browser_load(void)
         return;
     }
 
-    if (html_overflow) {
-        b_copy(status_text, sizeof(status_text), "page too large for browser buffer");
-        page_error = 1;
-        return;
-    }
+    web_set_plain(0);
+    page_height = web_layout(760, &browser_metrics);
+    b_copy(page_title, sizeof(page_title), web_title());
 
-    page_html[html_used] = 0;
-    html_render(page_html, text_sink, title_sink);
-
-    if (text_overflow)
-        b_copy(status_text, sizeof(status_text), "page loaded; displayed text was truncated");
+    if (web_truncated())
+        b_copy(status_text, sizeof(status_text), "page loaded; content limit reached");
     else {
         char *p = status_text;
         const char *prefix = "HTTP ";
@@ -133,13 +116,10 @@ static void browser_load(void)
 
 void browser_reset(void)
 {
-    page_html[0] = 0;
-    page_text[0] = 0;
     address[0] = 0;
     page_title[0] = 0;
     b_copy(status_text, sizeof(status_text), "enter a URL above");
-    html_used = text_used = 0;
-    html_overflow = text_overflow = 0;
+    page_height = 0;
     address_focus = 0;
     page_scroll = 0;
     page_loaded = 0;
@@ -152,31 +132,6 @@ void browser_open(void)
         b_copy(address, sizeof(address), "https://example.com/");
     address_focus = 0;
     browser_load();
-}
-
-static int make_line(const char *src, char *out, int cap, int max_width,
-                     int *consumed)
-{
-    int n = 0, width = 0, used = 0;
-    while (src[used] && src[used] != '\n') {
-        char trial[BROWSER_LINE_CAP];
-        int tw;
-        if (n + 1 >= cap) break;
-        for (int i = 0; i < n; i++) trial[i] = out[i];
-        trial[n] = src[used];
-        trial[n + 1] = 0;
-        tw = gfx_text_width(trial);
-        if (n > 0 && tw > max_width) break;
-        out[n++] = src[used++];
-        width = tw;
-    }
-    (void)width;
-    if (src[used] == '\n') used++;
-    if (n == 0 && src[used] && src[used] != '\n')
-        out[n++] = src[used++];
-    out[n] = 0;
-    *consumed = used;
-    return n;
 }
 
 /* IE11-inspired browser chrome. Coordinates are shared with browser_click(). */
@@ -197,10 +152,8 @@ void browser_draw(int x, int y, int w, int h)
 {
     int left = x + 10;
     int right = x + w - 10;
-    int body_y, body_h, max_text_w;
-    int row_h = 19, row = 0;
-    const char *p;
-    char line[BROWSER_LINE_CAP];
+    int body_y, body_h, content_x, content_y, visible_h;
+    int i;
 
     /* navigation toolbar */
     ui_nav_y = y + GLASS_TITLE_H + 5;
@@ -252,7 +205,6 @@ void browser_draw(int x, int y, int w, int h)
     body_y = ui_book_y + 29;
     body_h = y + h - 29 - body_y;
     if (body_h < 40) body_h = 40;
-    max_text_w = w - 44;
 
     gfx_rect(x + 1, body_y, w - 2, body_h, 0xFFFFFF);
     gfx_frame(x + 1, body_y, w - 2, body_h, 0xB8C5D1);
@@ -263,19 +215,40 @@ void browser_draw(int x, int y, int w, int h)
         gfx_text(left + 12, body_y + 18,
                  "enter a web address and press go", 0x526B83);
     } else {
-        gfx_text(left + 12, body_y + 8,
+        content_x = left + 12;
+        content_y = body_y + 38;
+        visible_h = body_h - 44;
+        gfx_text(content_x, body_y + 8,
                  page_title[0] ? page_title : address, 0x183D60);
-        gfx_blend_rect(left + 12, body_y + 29, w - 52, 1, 0x8AAAC8, 150);
-        p = page_text;
-        while (*p && row < page_scroll + (body_h - 44) / row_h) {
-            int used = 0;
-            make_line(p, line, BROWSER_LINE_CAP, max_text_w, &used);
-            if (!used) break;
-            if (row >= page_scroll)
-                gfx_text(left + 12, body_y + 38 + (row - page_scroll) * row_h,
-                         line, 0x172B3E);
-            p += used;
-            row++;
+        gfx_blend_rect(content_x, body_y + 29, w - 52, 1, 0x8AAAC8, 150);
+
+        for (i = 0; i < web_item_count(); i++) {
+            const web_item_t *it = web_item(i);
+            int iy = content_y + it->y - page_scroll;
+            int ix = content_x + it->x;
+            const char *txt = web_item_text(it);
+            uint32_t color = it->color == WC_LINK ? 0x1769AA :
+                             it->color == WC_DIM ? 0x788896 : 0x172B3E;
+            char run[256];
+            int n = it->len, k;
+
+            if (iy + it->h < content_y || iy >= content_y + visible_h)
+                continue;
+            if (it->kind == WI_RULE) {
+                gfx_blend_rect(content_x, iy + 8, w - 52, 1, 0x9AAEBF, 180);
+                continue;
+            }
+            if (n > 255) n = 255;
+            for (k = 0; k < n; k++) run[k] = txt[k];
+            run[n] = 0;
+            if (it->style & WS_HEADING) color = 0x183D60;
+            if (it->style & WS_MONO) gfx_text_mono(ix, iy, run, color);
+            else {
+                gfx_text(ix, iy, run, color);
+                if (it->style & WS_BOLD) gfx_text(ix + 1, iy, run, color);
+            }
+            if (it->style & WS_UNDERLINE)
+                gfx_rect(ix, iy + it->h - 2, it->w, 1, color);
         }
     }
 
@@ -363,11 +336,12 @@ int browser_key(int k)
     }
 
     if (k == 0x80) {
-        if (page_scroll > 0) page_scroll--;
+        if (page_scroll > 0) page_scroll -= 19;
+        if (page_scroll < 0) page_scroll = 0;
         return 1;
     }
     if (k == 0x81) {
-        if (page_scroll < 10000) page_scroll++;
+        if (page_scroll < page_height) page_scroll += 19;
         return 1;
     }
     if (k == '/') {
