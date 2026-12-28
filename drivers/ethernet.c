@@ -4,6 +4,8 @@
  */
 
 #include "ethernet.h"
+#include "nic.h"
+#include "klog.h"
 #include "arp.h"
 #include "ipv4.h"
 #include "timer.h"
@@ -27,7 +29,7 @@ u32 net_now_ms(void)
 static int load_mac(void)
 {
     if (!mac_valid) {
-        if (!e1000_get_mac(my_mac))
+        if (!nic_get_mac(my_mac))
             return 0;
         mac_valid = 1;
     }
@@ -42,13 +44,11 @@ int ethernet_get_mac(u8 mac[ETH_ALEN])
     }
 
     if (!load_mac()) {
-        kwarn("ethernet", "MAC load failed; e1000_ready=%u", e1000_is_ready());
+        kwarn("ethernet", "MAC load failed; nic_ready=%u", nic_is_ready());
         return 0;
     }
 
     eth_copy(mac, my_mac, ETH_ALEN);
-    kinfo("ethernet", "MAC read successfully: %02x:%02x:%02x:%02x:%02x:%02x",
-          mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     return 1;
 }
 
@@ -106,13 +106,13 @@ int ethernet_poll(void)
     if (dispatching)
         return 0;
 
-    if (!e1000_is_ready())
+    if (!nic_is_ready())
         return 0;
 
     dispatching = 1;
 
     for (i = 0; i < ETH_POLL_BUDGET; i++) {
-        int n = e1000_receive(rx_buf, (u16)sizeof(rx_buf));
+        int n = nic_receive(rx_buf, (u16)sizeof(rx_buf));
 
         if (n <= 0)
             break;
@@ -148,7 +148,7 @@ int ethernet_send(const u8 *dst, u16 ethertype, const void *payload, u16 length)
     while (total < ETH_ZLEN)
         tx_buf[total++] = 0;
 
-    if (!e1000_send(tx_buf, total)) {
+    if (!nic_send(tx_buf, total)) {
         eth_stats.tx_errors++;
         return 0;
     }

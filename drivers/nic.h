@@ -1,3 +1,4 @@
+
 #ifndef NIC_H
 #define NIC_H
 
@@ -5,10 +6,6 @@
 
 int nic_detect(struct pci_device *out);
 int nic_init(struct pci_device *dev);
-
-/* Wi-Fi discovery is separate from the active Ethernet NIC API. */
-int nic_wifi_detect(struct pci_device *out);
-int nic_wifi_is_detected(void);
 
 int nic_is_ready(void);
 const char *nic_name(void);

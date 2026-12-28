@@ -7,6 +7,7 @@
 
 #include "arp.h"
 #include "ethernet.h"
+#include "nic.h"
 
 #define ARP_PKT_LEN     28
 #define ARP_OP_REQUEST  1
@@ -164,7 +165,7 @@ int arp_resolve(const u8 ip[4], u8 mac_out[6])
 {
     int attempt;
 
-    if (!ip || !mac_out || !e1000_is_ready())
+    if (!ip || !mac_out || !nic_is_ready())
         return 0;
 
     if (arp_lookup(ip, mac_out))

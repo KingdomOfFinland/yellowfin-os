@@ -1,4 +1,5 @@
 #include "ata.h"
+#include "ahci/ahci.h"
 
 /* The selected channel decides the port base. ata_select2() switches it. */
 static uint16_t io  = 0x1F0;      /* command block */
@@ -28,6 +29,11 @@ static uint8_t  ata_drv = 0;      /* 0 = master, 1 = slave */
 #define CMD_IDENTIFY 0xEC
 
 static uint32_t total_sectors = 0;
+/* channel 2 = RAM disk */
+#define RAM_BASE    ((uint8_t *)0x06000000u)   /* 0x05000000 is your WAV buffer */
+#define RAM_SECTORS 32768u                     /* 16 MiB */
+static int ram = 0;
+static int use_ahci = 0;
 
 static inline void outb(uint16_t p, uint8_t v) {
     __asm__ volatile ("outb %0, %1" : : "a"(v), "Nd"(p));
@@ -48,6 +54,7 @@ static inline void outw(uint16_t p, uint16_t v) {
 
 void ata_select2(int channel, int slave)
 {
+	ram = (channel == 2);
     io  = channel ? 0x170 : 0x1F0;
     ctl = channel ? 0x376 : 0x3F6;
     ata_drv = slave ? 1 : 0;
@@ -81,7 +88,17 @@ static int ata_wait_drq(void) {
 }
 
 int ata_init(void) {
-    outb(ATA_ALTSTAT, 0x02);                          // nIEN: disable interrupts, we poll
+	if (ram) { total_sectors = RAM_SECTORS; return 0; }
+    use_ahci = 0;
+    total_sectors = 0;
+
+    if (ahci_init() == 1) {
+        use_ahci = 1;
+        total_sectors = ahci_sectors();
+        return 0;
+    }
+
+    outb(ATA_ALTSTAT, 0x02);
     outb(ATA_DRIVE, 0xA0 | (ata_drv << 4));           // select the drive
     ata_delay();
 
@@ -121,6 +138,16 @@ static void ata_setup(uint32_t lba, uint8_t cmd) {
 }
 
 int ata_read(uint32_t lba, uint32_t count, void *buf) {
+	
+	    if (ram) {
+        if (lba > RAM_SECTORS || count > RAM_SECTORS - lba) return -1;
+        for (uint32_t i = 0; i < count * 512u; i++) ((uint8_t *)buf)[i] = RAM_BASE[lba * 512u + i];
+        return 0;
+    }
+	
+    if (use_ahci)
+        return ahci_read(lba, count, buf);
+
     uint16_t *p = (uint16_t *)buf;
     for (uint32_t s = 0; s < count; s++) {
         ata_setup(lba + s, CMD_READ);
@@ -131,6 +158,16 @@ int ata_read(uint32_t lba, uint32_t count, void *buf) {
 }
 
 int ata_write(uint32_t lba, uint32_t count, const void *buf) {
+	
+	    if (ram) {
+        if (lba > RAM_SECTORS || count > RAM_SECTORS - lba) return -1;
+        for (uint32_t i = 0; i < count * 512u; i++) RAM_BASE[lba * 512u + i] = ((const uint8_t *)buf)[i];
+        return 0;
+    }
+	
+    if (use_ahci)
+        return ahci_write(lba, count, buf);
+
     const uint16_t *p = (const uint16_t *)buf;
     for (uint32_t s = 0; s < count; s++) {
         ata_setup(lba + s, CMD_WRITE);

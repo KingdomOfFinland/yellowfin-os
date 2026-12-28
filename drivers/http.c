@@ -1,6 +1,6 @@
 /*
  * http.c - HTTP client, plain or over TLS
- * YellowfinOS
+ * YellowFinOS
  *
  * http_get()      plain HTTP, same signature as before
  * http_get_ex()   same, with a use_tls flag
@@ -74,7 +74,7 @@ int http_get_ex(const char *host, u16 port, const char *path, int use_tls,
 
     if (!put(&n, "GET ") || !put(&n, path) ||
         !put(&n, " HTTP/1.0\r\nHost: ") || !put(&n, host) ||
-        !put(&n, "\r\nUser-Agent: YellowfinOS/0.3\r\n"
+        !put(&n, "\r\nUser-Agent: YellowFinOS/0.4\r\n"
                  "Connection: close\r\n\r\n"))
         return HTTP_ERR_REQUEST;
 

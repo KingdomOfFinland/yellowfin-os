@@ -4,13 +4,13 @@
 
 #include <stdint.h>
 
-/* YellowfinOS: Intel GM45 graphics device information. */
+/* YellowFinOS: Intel GM45 graphics device information. */
 
 #define YF_PCI_VENDOR_INTEL       0x8086
 
 /*
  * Common GM45 graphics device ID.
- * Verify against the actual PCI ID reported by YellowfinOS.
+ * Verify against the actual PCI ID reported by YellowFinOS.
  * Do not assume every GM45 system uses the same ID.
  */
 #define YF_PCI_DEVICE_GM45        0x2A42

@@ -1,3 +1,4 @@
+
 /*
  * udp.c - UDP
  * YellowfinOS
@@ -9,6 +10,7 @@
 #include "arp.h"
 
 #define UDP_MAX_BINDINGS 4
+#define UDP_DHCP_CLIENT_PORT 68
 
 udp_stats_t udp_stats;
 
@@ -33,10 +35,9 @@ static u32 sum_bytes(const u8 *p, u16 len, u32 sum)
     return sum;
 }
 
-/* Checksum over the IPv4 pseudo-header plus the UDP datagram (header and
-   data). Returns the complemented sum: a received datagram with a valid
-   checksum gives 0. */
-static u16 udp_cksum(const u8 *src, const u8 *dst, const u8 *udp, u16 len)
+/* Checksum over the IPv4 pseudo-header and UDP datagram. */
+static u16 udp_cksum(const u8 *src, const u8 *dst,
+                     const u8 *udp, u16 len)
 {
     u32 sum = 0;
 
@@ -80,8 +81,10 @@ void udp_unbind(u16 port)
     int i;
 
     for (i = 0; i < UDP_MAX_BINDINGS; i++) {
-        if (bindings[i].handler && bindings[i].port == port)
+        if (bindings[i].handler && bindings[i].port == port) {
             bindings[i].handler = 0;
+            bindings[i].port = 0;
+        }
     }
 }
 
@@ -100,28 +103,41 @@ void udp_input(const u8 *ip, u16 hlen, u16 total)
     }
 
     ulen = eth_rd16(u + 4);
+
     if (ulen < UDP_HLEN || ulen > avail) {
         udp_stats.bad_length++;
         return;
     }
 
-    /* A zero checksum means "not computed" and is legal in IPv4. */
-    if (eth_rd16(u + 6) != 0 && udp_cksum(ip + 12, ip + 16, u, ulen) != 0) {
+    /* A zero checksum is legal in IPv4 UDP. */
+    if (eth_rd16(u + 6) != 0 &&
+        udp_cksum(ip + 12, ip + 16, u, ulen) != 0) {
         udp_stats.bad_checksum++;
         return;
     }
 
-    /* Unicast to us only (broadcasts such as DHCP are not handled yet). */
-    if (!eth_eq(ip + 16, arp_local_ip(), 4))
-        return;
-
     dport = eth_rd16(u + 2);
+
+    /*
+     * Accept:
+     * - packets addressed directly to our IP
+     * - limited broadcast packets
+     * - DHCP replies on UDP port 68, which can arrive before
+     *   we have an assigned IP address
+     */
+    if (!eth_eq(ip + 16, arp_local_ip(), 4) &&
+        !eth_eq(ip + 16, (const u8[]){255, 255, 255, 255}, 4) &&
+        dport != UDP_DHCP_CLIENT_PORT) {
+        return;
+    }
 
     for (i = 0; i < UDP_MAX_BINDINGS; i++) {
         if (bindings[i].handler && bindings[i].port == dport) {
             udp_stats.rx_delivered++;
+
             bindings[i].handler(ip + 12, eth_rd16(u),
-                                u + UDP_HLEN, (u16)(ulen - UDP_HLEN));
+                                u + UDP_HLEN,
+                                (u16)(ulen - UDP_HLEN));
             return;
         }
     }
@@ -142,11 +158,14 @@ int udp_send(const u8 dst_ip[4], u16 src_port, u16 dst_port,
     eth_wr16(tx_dgram + 2, dst_port);
     eth_wr16(tx_dgram + 4, total);
     eth_wr16(tx_dgram + 6, 0);
+
     eth_copy(tx_dgram + UDP_HLEN, (const u8 *)data, length);
 
     ck = udp_cksum(arp_local_ip(), dst_ip, tx_dgram, total);
+
     if (ck == 0)
-        ck = 0xFFFF;                /* 0 would mean "no checksum" */
+        ck = 0xFFFF;
+
     eth_wr16(tx_dgram + 6, ck);
 
     udp_stats.tx_total++;

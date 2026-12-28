@@ -1,6 +1,6 @@
 /*
  * dns.c - minimal DNS client (A records over UDP)
- * YellowfinOS
+ * YellowFinOS
  */
 
 #include "dns.h"

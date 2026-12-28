@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /*
- * YellowfinOS GM45 display registers
+ * YellowFinOS GM45 display registers
  * Inspired by Intel i915 register definitions.
  *
  * This header does not initialize the GPU.
