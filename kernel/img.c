@@ -2,6 +2,7 @@
 #include "ftfs.h"
 #include "bmp.h"
 #include "png.h"
+#include "jpg.h"
 
 #include <stdint.h>
 
@@ -72,7 +73,16 @@ int img_load(const char *path, gfx_image *out)
         return 0;
     }
 
-    img_err = "img: unknown format (need a BMP or PNG file)";
+    if (size >= 2 && file[0] == 0xFF && file[1] == 0xD8) {
+        img_fmt = "JPG";
+        if (jpg_load(file, size, out, (uint32_t *)IMG_PIXEL_ADDR, IMG_PIXEL_CAP,
+                     (uint8_t *)IMG_WORK_ADDR, IMG_WORK_CAP))
+            return 1;
+        img_err = jpg_last_error;
+        return 0;
+    }
+
+    img_err = "img: unknown format (need a BMP, PNG or JPG file)";
     return 0;
 }
 

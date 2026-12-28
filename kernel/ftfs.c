@@ -834,7 +834,7 @@ static void log_msg(const char *text, int have_num, u32 n)
     f_log(buf);
 }
 
-int ftfs_init(void)
+int ftfs_init_disk(void)
 {
     u8 sec[BLOCK_SIZE] __attribute__((aligned(4)));
     u32 i, nz = 0;
@@ -896,6 +896,18 @@ int ftfs_init(void)
     }
 
     log_msg("ftfs: formatted blank primary slave", 0, 0);
+    return 2;
+}
+
+int ftfs_init(void)
+{
+    int r = ftfs_init_disk();
+    if (r) return r;
+
+    if (ftfs_format_disk(2, 0, 0, 0) || !mount_at(2, 0, 0, ata_sector_count()))
+        return 0;
+
+    log_msg("ftfs: using RAM disk, files are lost at power off", 0, 0);
     return 2;
 }
 

@@ -3,7 +3,7 @@
 #include "ftfs.h"
 #include "timer.h"
 #include "rtc.h"
-#include "e1000.h"
+#include "nic.h"
 #include "ata.h"
 #include "klog.h"
 #include "panic.h"
@@ -37,6 +37,7 @@
 #include "jpg.h"
 #include "../drivers/ahci/ahci.h"
 #include "../drivers/intel/gpu/gm45.h"
+#include "cp437.h"
 
 #define VGA_W 80
 #define VGA_H 25
@@ -626,7 +627,7 @@ static int read_secret(char *buf, int capacity)
             if (len) { buf[--len] = 0; kputs("\b \b"); }
             continue;
         }
-        if (c >= 32 && c < 127 && len < capacity - 1) {
+        if (yf_typed(c) && len < capacity - 1) {
             buf[len++] = (char)c;
             kputc('*');
         }
@@ -722,7 +723,7 @@ static void http_sink(const u8 *d, u16 n)
 
         if (ch == '\r')
             continue;
-        if (ch == '\n' || (ch >= 32 && ch < 127)) {
+        if (ch == '\n' || yf_typed(ch)) {
             kputc((char)ch);
             http_shown++;
         }
@@ -790,8 +791,10 @@ static void run(char *cmd)
 
         kputs("Network device scan\n");
 
-        if (e1000_detect(&dev)) {
-            kputs("E1000 detected\n");
+        if (nic_detect(&dev)) {
+            kputs("Active driver: ");
+            kputs(nic_name());
+            kputc('\n');
             kputs("PCI address: ");
             kputu(dev.bus);
             kputc(':');
@@ -800,8 +803,7 @@ static void run(char *cmd)
             kputu(dev.function);
             kputc('\n');
 
-            kputs("Vendor ID: 0x8086\n");
-            kputs("Device ID: 0x100E\n");
+            kdebug("net", "vendor %04x device %04x", dev.vendor_id, dev.device_id);
             kputs("PCI class: ");
             kputu(dev.class_code);
             kputc(':');
@@ -1293,8 +1295,8 @@ static void run(char *cmd)
 
     u8 mac[6];
 
-    if (!e1000_is_ready()) {
-        kputs("e1000 is not initialized.\n");
+    if (!nic_is_ready()) {
+        kputs("No network card is initialized.\n");
         return;
     }
 
@@ -1350,7 +1352,7 @@ static void run(char *cmd)
 
     kputs("Sending ARP request for 10.0.2.2...\n");
 
-    sent = e1000_send(frame, 60);
+    sent = nic_send(frame, 60);
 
     if (!sent) {
         kputs("ARP TX: FAILED\n");
@@ -1363,7 +1365,7 @@ static void run(char *cmd)
     start = timer_ticks();
 
     while ((u32)(timer_ticks() - start) < 200) {
-        received = e1000_receive(rx_frame, sizeof(rx_frame));
+        received = nic_receive(rx_frame, sizeof(rx_frame));
 
         if (received >= 42) {
             /* Ethernet EtherType must be ARP */
@@ -1397,7 +1399,7 @@ static void run(char *cmd)
             rx_frame[26], rx_frame[27]);
     } else {
         kputs("ARP RX: NO GATEWAY REPLY\n");
-        e1000_rx_debug();
+        nic_rx_debug();
     }
 
     } else if (streq(cmd, "arp_test")) {
@@ -1484,8 +1486,8 @@ static void run(char *cmd)
 
     if (!ipv4_parse(cmd + 5, dst)) {
         kputs("Usage: ping a.b.c.d\n");
-    } else if (!e1000_is_ready()) {
-        kputs("e1000 is not initialized.\n");
+    } else if (!nic_is_ready()) {
+        kputs("No network card is initialized.\n");
     } else {
         kputs("Pinging ");
         for (k = 0; k < 4; k++) {
@@ -1540,8 +1542,8 @@ static void run(char *cmd)
 
     if (!*name) {
         kputs("Usage: nslookup <name>\n");
-    } else if (!e1000_is_ready()) {
-        kputs("e1000 is not initialized.\n");
+    } else if (!nic_is_ready()) {
+        kputs("No network card is initialized.\n");
     } else {
         const u8 *srv = dns_server();
 
@@ -1624,8 +1626,8 @@ static void run(char *cmd)
         kputs("Usage: httpget <host> [/path]\n");
         kputs("       httpget http://host[:port]/path\n");
         kputs("       httpget https://host[:port]/path\n");
-    } else if (!e1000_is_ready()) {
-        kputs("e1000 is not initialized.\n");
+    } else if (!nic_is_ready()) {
+        kputs("No network card is initialized.\n");
     } else {
         kputs("GET ");
         if (is_url) {
@@ -1692,8 +1694,8 @@ static void run(char *cmd)
             url = a;
     }
 
-    if (!e1000_is_ready()) {
-        kputs("e1000 is not initialized.\n");
+    if (!nic_is_ready()) {
+        kputs("No network card is initialized.\n");
     } else {
         kputs("Fetching ");
         kputs(url);
@@ -2152,21 +2154,9 @@ if (ahci_init()) {
 
     {
 
-{
-    struct pci_device dev;
+    nic_init(0);    /* probes every Ethernet driver, logs Wi-Fi */
 
-    if (e1000_detect(&dev)) {
-        pci_enable(dev.bus, dev.slot, dev.function, 0x02);
-
-        if (!e1000_init(&dev)) {
-            kwarn("e1000", "initialization failed", 0);
-        }
-    } else {
-        kwarn("e1000", "not found (check QEMU -nic)");
-    }
-}
-
-    if (e1000_is_ready()) {
+    if (nic_is_ready()) {
         static const u8 ip[4] = { 10, 0, 2, 15 };
 
         arp_init(ip);

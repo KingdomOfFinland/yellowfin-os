@@ -1,8 +1,10 @@
+
 #include "yas_crypto.h"
 
 #include <stddef.h>
-#include "mbedtls/md.h"
-#include "mbedtls/platform_util.h"
+
+#include "../../drivers/tls/mbedtls/include/mbedtls/md.h"
+#include "../../drivers/tls/mbedtls/include/mbedtls/platform_util.h"
 
 #define YAS_PBKDF2_ITERATIONS 600000u
 #define YAS_PBKDF2_BLOCK_SIZE 32u
@@ -78,9 +80,8 @@ int yas_crypto_pbkdf2_sha256(const char *password,
             out[produced + i] = t[i];
 
         produced += take;
-        block++;
 
-        if (!block && produced < out_len)
+        if (++block == 0 && produced < out_len)
             goto cleanup;
     }
 

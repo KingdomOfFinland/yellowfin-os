@@ -12,6 +12,9 @@
    sector, stage2 and the kernel image out of memory so the installer can write pristine copies. */
 void payload_snapshot(void);
 
+int      payload_why(void);    /* 0 ok, 1 no boot sector signature, 2 kernel too big */
+uint32_t payload_klen(void);   /* kernel image length found by the snapshot */
+uint32_t payload_sig(void);    /* bytes 510..511 of 0x7C00 (0x55AA is good) */
 int  payload_ok(void);                    /* 1 if a boot sector was found and everything fit */
 const uint8_t *payload_boot(void);        /* 512 bytes */
 const uint8_t *payload_stage2(void);      /* PAYLOAD_STAGE2_SECTORS * 512 bytes */

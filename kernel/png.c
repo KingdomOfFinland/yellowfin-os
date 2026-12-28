@@ -1,4 +1,3 @@
-
 #include "png.h"
 #include "ftfs.h"
 #include "miniz_tinfl.h"
@@ -38,20 +37,33 @@ static int png_type(const uint8_t *p, const char *s)
            p[3] == (uint8_t)s[3];
 }
 
+static uint32_t png_crc_table[256];
+static int png_crc_ready;
+
+static void png_crc_init(void)
+{
+    uint32_t n, k, c;
+
+    for (n = 0; n < 256; n++) {
+        c = n;
+        for (k = 0; k < 8; k++)
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        png_crc_table[n] = c;
+    }
+    png_crc_ready = 1;
+}
+
 static uint32_t png_crc_update(uint32_t crc,
                                const uint8_t *data,
                                uint32_t size)
 {
     uint32_t i;
-    uint32_t bit;
 
-    for (i = 0; i < size; i++) {
-        crc ^= data[i];
+    if (!png_crc_ready)
+        png_crc_init();
 
-        for (bit = 0; bit < 8; bit++)
-            crc = (crc >> 1) ^
-                  (0xEDB88320u & (0u - (crc & 1u)));
-    }
+    for (i = 0; i < size; i++)
+        crc = png_crc_table[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
 
     return crc;
 }
@@ -110,6 +122,7 @@ typedef struct {
 
     uint8_t palette[256][3];
     uint8_t palette_alpha[256];
+    uint32_t palette_argb[256];     /* filled just before pixel conversion */
     uint32_t palette_count;
     uint32_t alpha_count;
 
@@ -401,7 +414,8 @@ static int png_copy_idat(const uint8_t *data, uint32_t size,
     return written == expected;
 }
 
-/* Reverse PNG filters in-place for one pass (or the whole image). */
+/* Reverse PNG filters in-place for one pass (or the whole image).
+   One tight loop per filter type instead of testing the filter for every byte. */
 static int png_unfilter(uint8_t *raw,
                         uint32_t height,
                         uint32_t row_bytes,
@@ -412,36 +426,53 @@ static int png_unfilter(uint8_t *raw,
     for (y = 0; y < height; y++) {
         uint8_t *row = raw + y * (row_bytes + 1u);
         uint8_t *cur = row + 1;
-        uint8_t *prev = (y > 0)
+        const uint8_t *prev = (y > 0)
             ? raw + (y - 1u) * (row_bytes + 1u) + 1
-            : (uint8_t *)0;
+            : (const uint8_t *)0;
 
         uint8_t filter = row[0];
-        uint32_t x;
+        uint32_t x, first = (bpp < row_bytes) ? bpp : row_bytes;
 
         if (filter > 4)
             PNG_FAIL("png: bad scanline filter type");
 
-        for (x = 0; x < row_bytes; x++) {
-            uint8_t left = (x >= bpp) ? cur[x - bpp] : 0;
-            uint8_t up = prev ? prev[x] : 0;
-            uint8_t upper_left =
-                (prev && x >= bpp) ? prev[x - bpp] : 0;
+        if (filter == 0)
+            continue;
 
-            if (filter == 1) {
-                cur[x] = (uint8_t)(cur[x] + left);
+        if (!prev) {                       /* first row: "up" and "upper left" are zero */
+            if (filter == 2)
+                continue;
+            if (filter == 3) {
+                for (x = bpp; x < row_bytes; x++)
+                    cur[x] = (uint8_t)(cur[x] + (cur[x - bpp] >> 1));
+            } else {                       /* 1, and 4 (Paeth with up = 0 picks left) */
+                for (x = bpp; x < row_bytes; x++)
+                    cur[x] = (uint8_t)(cur[x] + cur[x - bpp]);
             }
-            else if (filter == 2) {
-                cur[x] = (uint8_t)(cur[x] + up);
-            }
-            else if (filter == 3) {
-                cur[x] = (uint8_t)(
-                    cur[x] + ((uint32_t)left + up) / 2u);
-            }
-            else if (filter == 4) {
-                cur[x] = (uint8_t)(
-                    cur[x] + png_paeth(left, up, upper_left));
-            }
+            continue;
+        }
+
+        if (filter == 1) {
+            for (x = bpp; x < row_bytes; x++)
+                cur[x] = (uint8_t)(cur[x] + cur[x - bpp]);
+        }
+        else if (filter == 2) {
+            for (x = 0; x < row_bytes; x++)
+                cur[x] = (uint8_t)(cur[x] + prev[x]);
+        }
+        else if (filter == 3) {
+            for (x = 0; x < first; x++)
+                cur[x] = (uint8_t)(cur[x] + (prev[x] >> 1));
+            for (x = bpp; x < row_bytes; x++)
+                cur[x] = (uint8_t)(cur[x] +
+                    (((uint32_t)cur[x - bpp] + prev[x]) >> 1));
+        }
+        else {                             /* 4: Paeth */
+            for (x = 0; x < first; x++)
+                cur[x] = (uint8_t)(cur[x] + prev[x]);   /* left = upper left = 0 -> picks up */
+            for (x = bpp; x < row_bytes; x++)
+                cur[x] = (uint8_t)(cur[x] +
+                    png_paeth(cur[x - bpp], prev[x], prev[x - bpp]));
         }
     }
 
@@ -544,6 +575,50 @@ int png_load(const uint8_t *data, uint32_t size,
 
         if (!png_unfilter(pdata, ph, rb, info.bpp))
             return 0;
+
+        /* Fast paths: the common non-interlaced 8-bit layouts, no per-pixel branching. */
+        if (!info.interlace && info.depth == 8 &&
+            (info.color_type == 6 ||
+             (info.color_type == 2 && !info.has_transparent_rgb) ||
+             info.color_type == 3)) {
+            if (info.color_type == 3) {
+                uint32_t i;
+
+                for (i = 0; i < 256; i++) {
+                    if (i < info.palette_count)
+                        info.palette_argb[i] =
+                            ((uint32_t)info.palette_alpha[i] << 24) |
+                            ((uint32_t)info.palette[i][0] << 16) |
+                            ((uint32_t)info.palette[i][1] << 8) |
+                            (uint32_t)info.palette[i][2];
+                    else
+                        info.palette_argb[i] = 0xFFFFFFFFu;     /* checked below */
+                }
+            }
+
+            for (y = 0; y < ph; y++) {
+                const uint8_t *s8 = pdata + y * (rb + 1u) + 1;
+                uint32_t *dst = pixels + y * info.width;
+                uint32_t x;
+
+                if (info.color_type == 6) {
+                    for (x = 0; x < pw; x++, s8 += 4)
+                        dst[x] = ((uint32_t)s8[3] << 24) | ((uint32_t)s8[0] << 16) |
+                                 ((uint32_t)s8[1] << 8) | (uint32_t)s8[2];
+                } else if (info.color_type == 2) {
+                    for (x = 0; x < pw; x++, s8 += 3)
+                        dst[x] = 0xFF000000u | ((uint32_t)s8[0] << 16) |
+                                 ((uint32_t)s8[1] << 8) | (uint32_t)s8[2];
+                } else {
+                    for (x = 0; x < pw; x++) {
+                        if (s8[x] >= info.palette_count)
+                            PNG_FAIL("png: palette index out of range");
+                        dst[x] = info.palette_argb[s8[x]];
+                    }
+                }
+            }
+            continue;
+        }
 
         for (y = 0; y < ph; y++) {
             const uint8_t *src = pdata + y * (rb + 1u) + 1;
