@@ -6,6 +6,7 @@
 #include "glass.h"
 #include "ftfs.h"
 #include "img.h"
+#include "cp437.h"
 
 #define ROW_H       22
 #define PAD         12
@@ -68,7 +69,8 @@ static int is_image_name(const char *n)
     e = n + len - 4;
     if (e[0] != '.') return 0;
     return ((e[1] | 32) == 'p' && (e[2] | 32) == 'n' && (e[3] | 32) == 'g') ||
-           ((e[1] | 32) == 'b' && (e[2] | 32) == 'm' && (e[3] | 32) == 'p');
+           ((e[1] | 32) == 'b' && (e[2] | 32) == 'm' && (e[3] | 32) == 'p') ||
+           ((e[1] | 32) == 'j' && (e[2] | 32) == 'p' && (e[3] | 32) == 'g');
 }
 
 /* ---- small helpers ---- */
@@ -271,7 +273,7 @@ static int lib_ext_is(const char *n, const char *e)
 static int lib_match(int kind, const char *n)
 {
     if (kind == LIB_ALL) return 1;
-    if (kind == LIB_PICS) return lib_ext_is(n, "png") || lib_ext_is(n, "bmp");
+    if (kind == LIB_PICS) return lib_ext_is(n, "png") || lib_ext_is(n, "bmp") || lib_ext_is(n, "jpg");
     return lib_ext_is(n, "txt") || lib_ext_is(n, "md") ||
            lib_ext_is(n, "log") || lib_ext_is(n, "cfg");
 }
@@ -1278,7 +1280,7 @@ int explorer_key(int k)
             if (prompt_len) prompt[--prompt_len] = 0;
             return 1;
         }
-        if (k >= 32 && k <= 126 && prompt_len < FTFS_PATH_LEN - 1) {
+        if (yf_typed(k) && prompt_len < FTFS_PATH_LEN - 1) {
             prompt[prompt_len++] = (char)k;
             prompt[prompt_len] = 0;
             return 1;

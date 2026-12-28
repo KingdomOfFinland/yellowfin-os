@@ -1,5 +1,6 @@
 /* apps/feed.c - RSS 2.0 / Atom feed fetch + parse. No libc, no malloc. */
 #include "feed.h"
+#include "cp437.h"
 
 /* ---------------------------------------------------------------------
  * tiny helpers (no libc)
@@ -83,8 +84,11 @@ static void sink_cp(sink_t *k, unsigned cp)
         tmp[tn++] = base[cp - 0xC0];
     } else
 #endif
+
+	if (cp == 0xA9) { tmp[tn++] = '('; tmp[tn++] = 'C'; tmp[tn++] = ')'; }
+		else
     if (cp < 0x7F || (cp >= 0xA1 && cp <= 0xFF)) {
-        tmp[tn++] = (char)cp;
+        tmp[tn++] = yf_cp437(cp);
     } else {
         switch (cp) {
         case 0x2018: case 0x2019: case 0x201A: tmp[tn++] = '\''; break;

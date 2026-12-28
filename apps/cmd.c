@@ -1,6 +1,7 @@
 #include "cmd.h"
 #include "glass.h"
 #include "fsh.h"
+#include "cp437.h"
 
 #define PROMPT "fish> "
 #define PLEN   6
@@ -121,7 +122,7 @@ int cmd_key(int k)
         if (inlen > 0) { inlen--; col--; scr[row][col] = 0; }
         return 1;
     }
-    if (k >= 32 && k < 127) {
+    if (yf_typed(k)) {
         if (inlen < MAXIN) { in[inlen++] = (char)k; put_c((char)k); }
         return 1;
     }
