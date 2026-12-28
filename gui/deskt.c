@@ -7,17 +7,20 @@
 #include "ui.h"
 #include "keys.h"
 #include "calc.h"
-#include "minesweeper.h"
 #include "cmd.h"
 #include "timer.h"
 #include "rtc.h"
 #include "explorer.h"
-#include "apps/IceFish/browser.h"
+#include "../apps/IceFish/browser.h"
+#include "../apps/undefined_fighter/undefined_fighter.h"
 #include "startmenu.h"
 #include "trayfly.h"
 #include "setup.h"
+#include "control.h"
 #include "ctxmenu.h"
 #include "widget.h"
+#include "flip3d.h"
+#include "rundlg.h"
 #include "assets/icons/cursors/cursor.xpm"
 #include "assets/icons/cursors/hand.xpm"
 #include "assets/icons/cursors/busy_frames/busyf1.xpm"
@@ -33,6 +36,11 @@
 #include "assets/icons/wifi/disconnected.xpm"
 #include "assets/icons/wifi/err.xpm"
 #include "assets/icons/wifi/warn.xpm"
+#include "assets/icons/desktopicons/browsericon_png.h"
+#include "assets/icons/desktopicons/binicon_png.h"
+#include "assets/icons/desktopicons/controlicon_png.h"
+#include "png.h"
+#include "img.h"
 #include "assets/icons/desktopicons/notif.xpm"
 #include "assets/icons/desktopicons/notif1.xpm"
 
@@ -50,21 +58,43 @@
 
 #define DESK_DEBUG_KEYS 1 /* B = toggle hourglass, N = fake notification, W = cycle wifi icon */
 
-enum { WIN_NONE, WIN_ABOUT, WIN_FTFS, WIN_BIN, WIN_CALC, WIN_CMD, WIN_EXPL, WIN_BROWSER, WIN_SETUP, WIN_MINESWEEPER };
+enum { WIN_NONE, WIN_ABOUT, WIN_FTFS, WIN_BIN, WIN_CALC, WIN_CMD, WIN_EXPL, WIN_BROWSER, WIN_SETUP, WIN_UF, WIN_CTL };
 enum { CUR_ARROW, CUR_HAND, CUR_BUSY };
 enum { NET_DOWN, NET_1, NET_2, NET_3, NET_4, NET_ERR, NET_WARN, NET_N };
 
 struct dicon { int x, y; const char *label; int win; };
 
-#define NICONS 3
+#define NICONS 4
 static const struct dicon icons[NICONS] = {
     { 48,  40, "About Yellowfin", WIN_ABOUT },
     { 48, 140, "Recycle Bin",     WIN_BIN   },
     { 48, 240, "Web Browser",     WIN_BROWSER },
+    { 48, 340, "Control Panel",   WIN_CTL },
 };
 
 static uint32_t cur_px[12 * 19], logo_px[64 * 64], logo_sel_px[64 * 64];
 static gfx_image img_cur, img_logo, img_logo_sel;
+static gfx_image img_web;
+static uint32_t web_px[48 * 48];
+static uint8_t web_work[32 * 1024];
+static gfx_image img_bin, img_ctl;
+static uint32_t bin_px[48 * 48], ctl_px[48 * 48];
+
+/* Replace a built-in icon with a file from FTFS, if there is one. img_load() reuses
+   one pixel buffer, so copy the picture into the icon's own 48x48 buffer. */
+static void load_icon(const char *path, gfx_image *icon, uint32_t *px)
+{
+    gfx_image tmp;
+
+    if (!img_load(path, &tmp))
+        return;                         /* keep the built-in one */
+    for (int y = 0; y < 48; y++)
+        for (int x = 0; x < 48; x++)
+            px[y * 48 + x] = tmp.px[(y * tmp.h / 48) * tmp.w + x * tmp.w / 48];
+    icon->w = 48;
+    icon->h = 48;
+    icon->px = px;
+}
 
 /* cursors */
 static uint32_t hand_px[32 * 32], busy_px[4][32 * 32];
@@ -84,6 +114,7 @@ static int menu_open, hover_icon = -1, hover_orb, hover_item = -1;
 static int (*pk)(void);
 static int prev, want_exit;
 static int hover_cap, hover_cap_slot = -1;      /* caption button under the pointer */
+static unsigned uf_last_tick;
 
 extern int glass_hover_btn, glass_focused;      /* from glass.c (safe to repeat if glass.h has them) */
 extern void gfx_flip_rect(int x, int y, int w, int h);   /* from graphics.c */
@@ -355,14 +386,11 @@ static void open_win(int kind)
     else if (kind == WIN_EXPL) t = "Fish Explorer";
     else if (kind == WIN_BROWSER) t = "Yellowfin Web Browser";
     else if (kind == WIN_SETUP)   t = "Yellowfin OS Setup";
-    else if (kind == WIN_MINESWEEPER) t = "Minesweeper";
+    else if (kind == WIN_UF)      t = "Undefined Fighter";
+    else if (kind == WIN_CTL)     t = "Control Panel";
 
     if (kind == WIN_CALC)
         wm_open(kind, t, CALC_W, CALC_H);
-    else if (kind == WIN_MINESWEEPER) {
-        wm_open(kind, t, MINESWEEPER_W, MINESWEEPER_H);
-        minesweeper_reset();
-    }
     else if (kind == WIN_CMD)
         wm_open(kind, t, CMD_W, CMD_H);
     else if (kind == WIN_EXPL)
@@ -375,29 +403,25 @@ static void open_win(int kind)
         wm_open(kind, t, SETUP_WIN_W, SETUP_WIN_H);
         setup_open();
     }
+    else if (kind == WIN_CTL) {
+        wm_open(kind, t, CONTROL_W, CONTROL_H);
+        control_open();
+    }
+    else if (kind == WIN_UF) {
+        wm_open(kind, t, 760, 520);
+        uf_open();
+        uf_last_tick = timer_ticks();
+    }
     else
         wm_open(kind, t, 420, 240);
 }
 
 /* ---- drawing ---- */
 
-static void draw_bin_icon(int x, int y)       /* placeholder, swap for an XPM later */
-{
-    gfx_rect(x + 16, y + 2, 16, 5, 0xD8E8F8);
-    gfx_frame(x + 16, y + 2, 16, 5, 0xFFFFFF);
-    gfx_rect(x + 6, y + 8, 36, 7, 0xE8F0FA);
-    gfx_frame(x + 6, y + 8, 36, 7, 0xFFFFFF);
-    gfx_blend_rect(x + 10, y + 16, 28, 28, 0xA0C8F0, 170);
-    gfx_frame(x + 10, y + 16, 28, 28, 0xFFFFFF);
-    gfx_rect(x + 17, y + 20, 2, 20, 0xFFFFFF);
-    gfx_rect(x + 23, y + 20, 2, 20, 0xFFFFFF);
-    gfx_rect(x + 29, y + 20, 2, 20, 0xFFFFFF);
-}
-
 static void draw_about(int x, int y)
 {
     static const char *lines[] = {
-        "Yellowfin OS 0.4 Beta 1.3", "Codename: Fish", "Architecture: i686",
+        "Yellowfin OS 0.4", "Codename: Fish", "Architecture: i686",
         "Graphics: VBE framebuffer", "Shell: fsh", "Kernel: Corn"
     };
 
@@ -443,6 +467,27 @@ static void draw_bin(int x, int y)
              "(rm deletes files directly for now)", 0x2A5A8A);
 }
 
+/* draw one window */
+static void draw_one(int s, int top)
+{
+    struct wm_win *w = wm_get(s);
+
+    glass_focused = (s == top);
+    glass_hover_btn = (s == hover_cap_slot) ? hover_cap : 0;
+    glass_window(w->x, w->y, w->w, w->h, w->title);
+
+    if (w->kind == WIN_ABOUT)     draw_about(w->x, w->y);
+    else if (w->kind == WIN_FTFS) draw_ftfs(w->x, w->y, w->h);
+    else if (w->kind == WIN_BIN)  draw_bin(w->x, w->y);
+    else if (w->kind == WIN_CALC) calc_draw(w->x, w->y);
+    else if (w->kind == WIN_CMD)  cmd_draw(w->x, w->y);
+    else if (w->kind == WIN_EXPL) explorer_draw(w->x, w->y, w->w, w->h);
+    else if (w->kind == WIN_BROWSER) browser_draw(w->x, w->y, w->w, w->h);
+    else if (w->kind == WIN_SETUP) setup_draw(w->x, w->y + GLASS_TITLE_H, w->w, w->h - GLASS_TITLE_H);
+    else if (w->kind == WIN_UF) uf_draw(w->x, w->y, w->w, w->h);
+    else if (w->kind == WIN_CTL) control_draw(w->x, w->y + GLASS_TITLE_H, w->w, w->h - GLASS_TITLE_H);
+}
+
 /* draw every open window, back to front */
 static void draw_windows(void)
 {
@@ -450,28 +495,70 @@ static void draw_windows(void)
 
     for (int n = 0; n < wm_nz(); n++) {
         int s = wm_z(n);
-        struct wm_win *w = wm_get(s);
 
-        if (w->minimized)
-            continue;
-
-        glass_focused = (s == top);
-        glass_hover_btn = (s == hover_cap_slot) ? hover_cap : 0;
-        glass_window(w->x, w->y, w->w, w->h, w->title);
-
-        if (w->kind == WIN_ABOUT)     draw_about(w->x, w->y);
-        else if (w->kind == WIN_FTFS) draw_ftfs(w->x, w->y, w->h);
-        else if (w->kind == WIN_BIN)  draw_bin(w->x, w->y);
-        else if (w->kind == WIN_CALC) calc_draw(w->x, w->y);
-        else if (w->kind == WIN_MINESWEEPER) minesweeper_draw(w->x, w->y);
-        else if (w->kind == WIN_CMD)  cmd_draw(w->x, w->y);
-        else if (w->kind == WIN_EXPL) explorer_draw(w->x, w->y, w->w, w->h);
-        else if (w->kind == WIN_BROWSER) browser_draw(w->x, w->y, w->w, w->h);
-		else if (w->kind == WIN_SETUP) setup_draw(w->x, w->y + GLASS_TITLE_H, w->w, w->h - GLASS_TITLE_H);
+        if (!wm_get(s)->minimized)
+            draw_one(s, top);
     }
 
     glass_focused = 1;                           /* leave defaults for other glass_window users */
     glass_hover_btn = 0;
+}
+
+/* ---- Flip 3D (Win+Tab) ---- */
+
+static void redraw(void);
+
+static int flip_on, flip_front, flip_count, flip_grid;
+
+static void flip_show(void)
+{
+    mouse_cursor_hide();
+    glass_wallpaper();
+    if (flip_grid) {
+        draw_windows();
+        alttab_draw(flip_front, flip_count, wm_get(flip3d_slot(flip_front))->title);
+    } else {
+        gfx_blend_rect(0, 0, (int)gfx_w(), (int)gfx_h(), 0x000000, 120);
+        flip3d_draw(flip_front, flip_count);
+    }
+    gfx_flip();
+    mouse_cursor_show();
+}
+
+static void flip_start(void)
+{
+    int top = wm_top();
+
+    flip_count = wm_nz() < FLIP_MAX ? wm_nz() : FLIP_MAX;
+    if (flip_count < 1)
+        return;
+
+    flip3d_reset();
+    for (int i = 0; i < flip_count; i++) {
+        int s = wm_z(wm_nz() - 1 - i);           /* 0 = topmost */
+        struct wm_win *w = wm_get(s);
+
+        glass_wallpaper();
+        draw_one(s, top);
+        flip3d_capture(i, s, w->x, w->y, w->w, w->h);
+    }
+    glass_focused = 1;
+    glass_hover_btn = 0;
+
+    flip_on = 1;
+    flip_front = 0;
+}
+
+static void flip_end(int pick)
+{
+    flip_on = 0;
+    if (pick) {
+        int s = flip3d_slot(flip_front);
+
+        wm_get(s)->minimized = 0;
+        wm_raise(s);
+    }
+    redraw();
 }
 
 /* shorten a title with "..." until it fits maxw pixels */
@@ -524,7 +611,11 @@ static void draw_desktop_rect(int fx, int fy, int fw, int fh)
             glass_highlight(ic->x - 40, ic->y - 8, 128, 86);
 
         if (ic->win == WIN_BIN)
-            draw_bin_icon(ic->x, ic->y);
+            gfx_blit_scaled(&img_bin, ic->x, ic->y, ICON_SZ, ICON_SZ);
+        else if (ic->win == WIN_CTL)
+            gfx_blit_scaled(&img_ctl, ic->x, ic->y, ICON_SZ, ICON_SZ);
+        else if (ic->win == WIN_BROWSER)
+            gfx_blit_scaled(&img_web, ic->x, ic->y, ICON_SZ, ICON_SZ);
         else
             gfx_blit_scaled(&img_logo, ic->x, ic->y, ICON_SZ, ICON_SZ);
 
@@ -532,8 +623,8 @@ static void draw_desktop_rect(int fx, int fy, int fw, int fh)
                     ic->label, 0xFFFFFF);
     }
 
-    shadow_text(w - gfx_text_width("YellowFinOS 0.4 Beta 1.3") - 16, h - GLASS_TASKBAR_H - 24,
-                "YellowFinOS 0.4 Beta 1.3", 0xD8E8F8);
+    shadow_text(w - gfx_text_width("YellowFinOS 0.4") - 16, h - GLASS_TASKBAR_H - 24,
+                "YellowFinOS 0.4", 0xD8E8F8);
 
     widget_draw_all();
     draw_windows();
@@ -569,6 +660,61 @@ static void redraw_rect(int x, int y, int w, int h)
     mouse_cursor_hide();
     draw_desktop_rect(x, y, w, h);
     mouse_cursor_show();
+}
+
+static void menu_set(int on);
+
+static int same(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static void show_desktop(void)
+{
+    static unsigned char hid[64];             /* slots we minimized */
+    int any = 0;
+
+    for (int n = 0; n < wm_nz(); n++)
+        if (!wm_get(wm_z(n))->minimized) any = 1;
+
+    for (int n = 0; n < wm_nz(); n++) {
+        int s = wm_z(n);
+        struct wm_win *w = wm_get(s);
+
+        if (s >= 64) continue;
+        if (any) {                            /* hide all */
+            hid[s] = !w->minimized;
+            w->minimized = 1;
+        } else if (hid[s]) {                  /* bring them back */
+            w->minimized = 0;
+            hid[s] = 0;
+        }
+    }
+    menu_set(0);
+    redraw();
+}
+
+static void do_run(void)
+{
+    static const struct { const char *name; int kind; } cmds[] = {
+        { "calc", WIN_CALC }, { "cmd", WIN_CMD }, { "explorer", WIN_EXPL },
+        { "web", WIN_BROWSER }, { "setup", WIN_SETUP }, { "about", WIN_ABOUT },
+        { "control", WIN_CTL }
+    };
+    char s[32];
+
+    menu_set(0);
+		if (run_dialog(pk, s, sizeof s)) {
+        redraw();                              /* remove the Run box */
+        if (same(s, "fishver"))
+            fishver_show(pk);
+        else
+            for (int i = 0; i < 7; i++)
+                if (same(s, cmds[i].name))
+                    open_win(cmds[i].kind);
+    }
+    redraw();
 }
 
 static void redraw_tray(void)
@@ -641,12 +787,12 @@ static void menu_run(int act, const char *fname)
     case SM_EXPL:  open_win(WIN_EXPL);  break;
     case SM_CMD:   open_win(WIN_CMD);   break;
     case SM_CALC:  open_win(WIN_CALC);  break;
-    case SM_MINESWEEPER: open_win(WIN_MINESWEEPER); break;
     case SM_ABOUT: open_win(WIN_ABOUT); break;
     case SM_BIN:   open_win(WIN_BIN);   break;
     case SM_FTFS:  open_win(WIN_FTFS);  break;
     case SM_EXIT:  want_exit = 1;       break;
 	case SM_INST:  open_win(WIN_SETUP); break;
+    case SM_UF:    open_win(WIN_UF); break;
     case SM_FILE:
         open_win(WIN_EXPL);
 #if EXPLORER_OPEN_FILE
@@ -668,16 +814,17 @@ static void menu_action(int i)
 
 
 /* ---- desktop right-click menu ---- */
-enum { CM_REFRESH = 1, CM_WALLPAPER, CM_RESOLUTION, CM_WIDGETS, CM_WCLOSE };
+enum { CM_REFRESH = 1, CM_WALLPAPER, CM_RESOLUTION, CM_WIDGETS, CM_WCLOSE, CM_CONTROL };
 
 static const struct ctx_item desk_items[] = {
-    { "Refresh",           CM_REFRESH,    0, 0 },
-    { 0,                   0,             0, 0 },
-    { "Next wallpaper",    CM_WALLPAPER,  0, ctx_ico_personalize },
-    { "Screen resolution", CM_RESOLUTION, CTXF_DISABLED, ctx_ico_screen },
-    { "Widgets",           CM_WIDGETS,    0, ctx_ico_widgets }
+    { "Refresh", CM_REFRESH, 0, 0 },
+    { 0,                 0,             0 },
+    { "Next wallpaper",  CM_WALLPAPER,  0, ctx_ico_personalize },
+    { "Screen resolution", CM_RESOLUTION, 0, ctx_ico_screen },
+    { "Widgets",         CM_WIDGETS,    0, ctx_ico_widgets },
+    { "Personalize",     CM_CONTROL,    0, ctx_ico_personalize }
 };
-#define DESK_N 5
+#define DESK_N 6
 
 static const char *const walls[] = {
     "wallpapers/moonsky.png", "wallpapers/suncastle.png", ""
@@ -692,6 +839,31 @@ static const struct ctx_item wclose_items[] = { { "Close widget", CM_WCLOSE, 0, 
 static int ctx_mx, ctx_my;                      /* where the desktop menu was opened */
 static widget_t *ctx_widget;                    /* widget the right-click menu belongs to */
 
+#define CM_RES 50
+int fbcon_init(void);
+
+static const int res_w[] = { 1920, 1600, 1360, 1280, 1024, 1024 };
+static const int res_h[] = { 1080,  900,  768,  720,  600,  576 };
+static const struct ctx_item res_items[] = {
+    { "1920 x 1080", CM_RES + 0, 0, 0 }, { "1600 x 900", CM_RES + 1, 0, 0 },
+    { "1360 x 768",  CM_RES + 2, 0, 0 }, { "1280 x 720", CM_RES + 3, 0, 0 },
+    { "1024 x 600",  CM_RES + 4, 0, 0 }, { "1024 x 576", CM_RES + 5, 0, 0 }
+};
+
+static void set_resolution(int i)
+{
+    mouse_cursor_hide();
+    if (gfx_set_mode(res_w[i], res_h[i])) {
+        fbcon_init();                          /* resize the shell too */
+        for (int n = 0; n < wm_nz(); n++) {    /* keep windows on screen */
+            struct wm_win *w = wm_get(wm_z(n));
+            if (w->x > (int)gfx_w() - 100) w->x = (int)gfx_w() - 100;
+            if (w->y > (int)gfx_h() - 100) w->y = (int)gfx_h() - 100;
+        }
+    }
+    redraw();
+}
+
 static void widgets_menu(void)
 {
     int n = widget_type_count();
@@ -699,14 +871,18 @@ static void widgets_menu(void)
     if (n > WIDGET_TYPES_MAX)
         n = WIDGET_TYPES_MAX;
     for (int i = 0; i < n; i++)
-        wid_items[i] = (struct ctx_item){ widget_type_get(i)->name, WID_ID_BASE + i, 0, 0 };
+		wid_items[i] = (struct ctx_item){ widget_type_get(i)->name, WID_ID_BASE + i, 0, 0 };
     if (n > 0)
         ctx_open(ctx_mx, ctx_my, wid_items, n);
 }
 
 static void ctx_action(int id)
 {
-    if (id == CM_WALLPAPER) {
+	if (id == CM_RESOLUTION) { ctx_open(ctx_mx, ctx_my, res_items, 6); return; }
+	if (id >= CM_RES && id < CM_RES + 6) { set_resolution(id - CM_RES); return; }
+    if (id == CM_CONTROL) {
+        open_win(WIN_CTL);
+    } else if (id == CM_WALLPAPER) {
         wall_i = (wall_i + 1) % 3;
         glass_wallpaper_set(walls[wall_i]);
     } else if (id == CM_WIDGETS) {
@@ -732,6 +908,45 @@ static int window_at(int px, int py)
             return 1;
     }
     return 0;
+}
+
+/* Aero Snap: returns 1 when the whole desktop needs a redraw */
+static int snap_update(int mx, int my)
+{
+    static struct { int on, sx, sy, w, h; } sn[64];
+    int s = wm_top();
+    int sw = (int)gfx_w(), sh = (int)gfx_h() - GLASS_TASKBAR_H;
+
+    if (s < 0 || s >= 64)
+        return 0;
+
+    struct wm_win *w = wm_get(s);
+
+    if (w->kind != WIN_EXPL && w->kind != WIN_BROWSER && w->kind != WIN_UF)
+        return 0;
+
+    if (wm_dragging()) {                       /* dragged off: old size back */
+        if (sn[s].on && (w->x != sn[s].sx || w->y != sn[s].sy)) {
+            w->w = sn[s].w;
+            w->h = sn[s].h;
+            sn[s].on = 0;
+            return 1;
+        }
+        return 0;
+    }
+
+    if (my > 2 && mx > 2 && mx < sw - 3)       /* not released on an edge */
+        return 0;
+
+    if (!sn[s].on) { sn[s].w = w->w; sn[s].h = w->h; }
+    w->x = (my > 2 && mx >= sw - 3) ? sw / 2 : 0;
+    w->y = 0;
+    w->w = my <= 2 ? sw : sw / 2;
+    w->h = sh;
+    sn[s].on = 1;
+    sn[s].sx = w->x;
+    sn[s].sy = w->y;
+    return 1;
 }
 
 /* ---- pointer handling ---- */
@@ -767,6 +982,7 @@ static void pointer_update(int btn)
     if (wm_dragging()) {
         wf = wm_pointer(mx, my, btn, oprev);
         prev = btn;
+		if (snap_update(mx, my)) { redraw(); return; }
         if (wf & WM_REDRAW) {
             int rx, ry, rw, rh;
 
@@ -908,20 +1124,6 @@ static void pointer_update(int btn)
     if (!busy_on)                                 /* hand over desktop icons and the start orb */
         cursor_set((hi >= 0 || ho) ? CUR_HAND : CUR_ARROW);
 
-    /* Right-click flags a tile in the focused Minesweeper window. */
-    if ((btn & 2) && !(oprev & 2) && !menu_open) {
-        int s = wm_top();
-        struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
-        if (w && !w->minimized && w->kind == WIN_MINESWEEPER &&
-            inside(mx, my, w->x, w->y + GLASS_TITLE_H,
-                   w->w, w->h - GLASS_TITLE_H)) {
-            if (minesweeper_click(mx, my, w->x, w->y, 2))
-                redraw();
-            prev = btn;
-            return;
-        }
-    }
-
     if (pressed) {
         int tb, nx, ny, nw, nh;
 
@@ -948,12 +1150,6 @@ static void pointer_update(int btn)
 
                 /* The window manager handles focus and caption controls.
                    Calculator and Explorer clicks are then sent to the focused client. */
-                if (w && !w->minimized && w->kind == WIN_MINESWEEPER &&
-                    inside(mx, my, w->x, w->y + GLASS_TITLE_H,
-                           w->w, w->h - GLASS_TITLE_H)) {
-                    if (minesweeper_click(mx, my, w->x, w->y, 1))
-                        dirty = 1;
-                }
                 if (w && !w->minimized && w->kind == WIN_CALC &&
                     inside(mx, my, w->x, w->y + GLASS_TITLE_H,
                            w->w, w->h - GLASS_TITLE_H)) {
@@ -980,6 +1176,24 @@ static void pointer_update(int btn)
                     if (r == SETUP_CLOSE)       { wm_close(s); dirty = 1; }
                     else if (r == SETUP_REDRAW) dirty = 1;
                 }
+                if (w && !w->minimized && w->kind == WIN_CTL &&
+                    inside(mx, my, w->x, w->y + GLASS_TITLE_H,
+                           w->w, w->h - GLASS_TITLE_H)) {
+                    int r = control_click(mx, my);
+
+                    if (r >= CTL_RES) {
+                        set_resolution(r - CTL_RES);
+                    } else if (r >= CTL_WALL) {
+                        wall_i = r - CTL_WALL;
+                        glass_wallpaper_set(walls[wall_i]);
+                        redraw();
+                    } else if (r == CTL_FISHVER) {
+                        fishver_show(pk);
+                        redraw();
+                    } else if (r == CTL_REDRAW) {
+                        dirty = 1;
+                    }
+                }
             } else if (widget_mouse_button(mx, my, 1, 1)) {
                 dirty = 1;                            /* a widget took the click (or starts a drag) */
             } else if (hi >= 0) {
@@ -1001,6 +1215,15 @@ void desktop_run(int (*poll_key)(void))
 
     xpm_load(&img_cur, (const char *const *)cursor_xpm, cur_px, 12 * 19);
     xpm_load(&img_logo, (const char *const *)fishlogo_xpm, logo_px, 64 * 64);
+    png_load(browsericon_png, sizeof browsericon_png, &img_web,
+             web_px, 48 * 48, web_work, sizeof web_work);
+    load_icon("icons/web.png", &img_web, web_px);
+    png_load(binicon_png, sizeof binicon_png, &img_bin,
+             bin_px, 48 * 48, web_work, sizeof web_work);
+    load_icon("icons/bin.png", &img_bin, bin_px);
+    png_load(controlicon_png, sizeof controlicon_png, &img_ctl,
+             ctl_px, 48 * 48, web_work, sizeof web_work);
+    load_icon("icons/control.png", &img_ctl, ctl_px);
     xpm_load(&img_logo_sel, (const char *const *)fishlogoslctd_xpm, logo_sel_px, 64 * 64);
     xpm_load(&img_hand, (const char *const *)hand_xpm, hand_px, 32 * 32);
     xpm_load(&img_busy[0], (const char *const *)busyf1_xpm, busy_px[0], 32 * 32);
@@ -1014,7 +1237,6 @@ void desktop_run(int (*poll_key)(void))
     pk = poll_key;
     wm_init();
     calc_reset();
-    minesweeper_reset();
     cmd_reset();
     explorer_reset();
     browser_reset();
@@ -1050,19 +1272,52 @@ void desktop_run(int (*poll_key)(void))
         if (want_exit)
             break;
 
-        if (mouse_poll())
-            pointer_update(mouse_buttons());
+        if (mouse_poll()) {
+            if (flip_on) mouse_cursor_update();
+            else         pointer_update(mouse_buttons());
+        }
 
         busy_tick();
 
-        if (widget_tick())
+        /* Advance the native arcade game only while its window is focused. */
+        {
+            int s = wm_top();
+            struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+            unsigned now = timer_ticks();
+            if (!flip_on && w && !w->minimized && w->kind == WIN_UF &&
+                now - uf_last_tick >= 4u) {
+                uf_last_tick = now;
+                if (uf_tick()) redraw();
+            }
+        }
+
+        if (!flip_on && widget_tick())
             redraw();
 
-        if (clock_tick())
+        if (!flip_on && clock_tick())
             redraw_tray();
 
         k = poll_key();
         if (k <= 0)
+            continue;
+		
+		if (k == KEY_RUN) { if (!flip_on) do_run(); continue; }
+		if (k == KEY_DESK) { if (!flip_on) show_desktop(); continue; }
+
+        if (k == KEY_FLIP || k == KEY_ALTTAB) {
+            if (!flip_on) { menu_set(0); flip_grid = (k == KEY_ALTTAB); flip_start(); }
+            if (flip_on) {
+                flip_front = (flip_front + 1) % flip_count;
+                flip_show();
+            }
+            continue;
+        }
+        if (flip_on) {
+            if (k == (flip_grid ? KEY_ALTTAB_END : KEY_FLIP_END)) flip_end(1);
+            else if (k == 27)      flip_end(0);
+            continue;
+        }
+        if (k == KEY_FLIP_END || k == KEY_ALTTAB_END)
             continue;
 
         if (menu_open) {
@@ -1081,22 +1336,22 @@ void desktop_run(int (*poll_key)(void))
                 continue;
         }
 
+        /* The native arcade game consumes movement and fire keys before cursor emulation. */
+        {
+            int s = wm_top();
+            struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
+            if (w && !w->minimized && w->kind == WIN_UF && uf_key(k)) {
+                redraw();
+                continue;
+            }
+        }
+
         /* Give the focused calculator first chance to consume keyboard input. */
         {
             int s = wm_top();
             struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
 
             if (w && !w->minimized && w->kind == WIN_CALC && calc_key(k)) {
-                redraw();
-                continue;
-            }
-        }
-
-        /* Focused Minesweeper gets game shortcuts before shell/cursor keys. */
-        {
-            int s = wm_top();
-            struct wm_win *w = (s >= 0) ? wm_get(s) : 0;
-            if (w && !w->minimized && w->kind == WIN_MINESWEEPER && minesweeper_key(k)) {
                 redraw();
                 continue;
             }

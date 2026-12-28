@@ -2,6 +2,7 @@
 
 #include "textfield.h"
 #include "graphics.h"
+#include "cp437.h"
 
 void tf_clear(textfield *t)
 {
@@ -14,7 +15,7 @@ int tf_key(textfield *t, int key)
 {
     int i;
 
-    if (key >= 32 && key < 127) {
+    if (yf_typed(key)) {
         if (t->len >= TF_MAX)
             return 0;
         for (i = t->len; i >= t->cur; i--)

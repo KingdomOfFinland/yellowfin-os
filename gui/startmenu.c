@@ -8,7 +8,7 @@
 
 #define MENU_X   4
 #define MENU_W   372
-#define MENU_H   304
+#define MENU_H   306
 #define LEFT_W   228
 #define RIGHT_W  (MENU_W - LEFT_W)
 #define LI_H     40
@@ -30,7 +30,7 @@ static const struct mitem items[N_ITEMS] = {
     { "Calculator",       SM_CALC  },
     { "Install Yellowfin", SM_INST },
     { "About Yellowfin",  SM_ABOUT },
-    { "Minesweeper",      SM_MINESWEEPER },
+    { "Undefined Fighter", SM_UF },
     /* right: places */
     { "Documents",        SM_EXPL  },
     { "Computer",         SM_FTFS  },
@@ -373,12 +373,12 @@ static void draw_micon(int act, int x, int y, gfx_image *logo)
                 gfx_rect(x + 8 + c * 5, y + 12 + r * 5, 3, 3, 0x5A7FA8);
     } else if (act == SM_INST) {                       /* installer = fish logo */
         gfx_blit_scaled(logo, x, y, 28, 28);
-    } else if (act == SM_MINESWEEPER) {                /* minesweeper grid */
-        gfx_rect(x + 3, y + 3, 22, 22, 0xB9C9D9);
-        gfx_frame(x + 3, y + 3, 22, 22, 0xFFFFFF);
-        for (int r = 0; r < 2; r++)
-            for (int c = 0; c < 2; c++)
-                gfx_rect(x + 7 + c * 8, y + 7 + r * 8, 5, 5, 0x5A7FA8);
+    } else if (act == SM_UF) {                          /* arcade game */
+        gfx_rect(x + 3, y + 3, 22, 22, 0x18304Cu);
+        gfx_frame(x + 3, y + 3, 22, 22, 0x8FD5FFu);
+        gfx_rect(x + 8, y + 9, 12, 8, 0x65B7E8u);
+        gfx_rect(x + 12, y + 5, 4, 5, 0xDCEBFFu);
+        gfx_rect(x + 13, y + 18, 2, 5, 0xF2B35Cu);
     } else if (act == SM_ABOUT) {                      /* info badge */
         gfx_rect(x + 3, y + 3, 22, 22, 0x3A78C8);
         gfx_frame(x + 3, y + 3, 22, 22, 0xFFFFFF);
