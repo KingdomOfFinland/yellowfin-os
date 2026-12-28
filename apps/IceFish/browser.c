@@ -122,6 +122,7 @@ void browser_reset(void)
     page_title[0] = 0;
     b_copy(status_text, sizeof(status_text), "enter a URL above");
     page_height = 0;
+    layout_width = 0;
     address_focus = 0;
     page_scroll = 0;
     page_loaded = 0;
@@ -226,6 +227,7 @@ void browser_draw(int x, int y, int w, int h)
         if (layout_width != w - 44) {
             layout_width = w - 44;
             page_height = web_layout(layout_width, &browser_metrics);
+            if (page_scroll > page_height) page_scroll = page_height;
             b_copy(page_title, sizeof(page_title), web_title());
         }
         gfx_text(content_x, body_y + 8,
