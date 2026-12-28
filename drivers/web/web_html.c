@@ -702,7 +702,7 @@ static const struct { const char *name; unsigned char id; } tags[] = {
 
 /* ---- first-pass CSS stylesheet support ------------------------------------ */
 #define CSS_MAX_RULES 96
-struct css_rule { char selector[16]; unsigned char display_none, center; };
+struct css_rule { char selector[16]; unsigned char display_none, center, bold, italic, underline; };
 static struct css_rule css_rules[CSS_MAX_RULES];
 static int css_rule_n;
 static int css_ident(char c) { return is_alpha(c) || is_digit(c) || c == '-' || c == '_'; }
@@ -713,7 +713,7 @@ static void css_parse(const char *s, unsigned n)
 {
     unsigned p = 0;
     while (p < n && css_rule_n < CSS_MAX_RULES) {
-        char sel[16]; unsigned sl = 0; int hide = 0, cent = 0;
+        char sel[16]; unsigned sl = 0; int hide = 0, cent = 0, bld = 0, ital_css = 0, under = 0;
         while (p < n && (is_space(s[p]) || s[p] == ',')) p++;
         if (p + 1 < n && s[p] == '/' && s[p+1] == '*') {
             p += 2; while (p + 1 < n && !(s[p] == '*' && s[p+1] == '/')) p++;
@@ -741,14 +741,21 @@ static void css_parse(const char *s, unsigned n)
             val[vl] = 0;
             if (streq(prop, "display") && streq(val, "none")) hide = 1;
             if (streq(prop, "text-align") && streq(val, "center")) cent = 1;
+            if (streq(prop, "font-weight") && (streq(val, "bold") || streq(val, "bolder") ||
+                (val[0] >= '6' && val[0] <= '9'))) bld = 1;
+            if (streq(prop, "font-style") && (streq(val, "italic") || streq(val, "oblique"))) ital_css = 1;
+            if (streq(prop, "text-decoration") && streq(val, "underline")) under = 1;
             if (p < n && s[p] == ';') p++;
         }
         if (p < n && s[p] == '}') p++;
-        if (hide || cent) {
+        if (hide || cent || bld || ital_css || under) {
             unsigned k; for (k = 0; k < sl; k++) css_rules[css_rule_n].selector[k] = sel[k];
             css_rules[css_rule_n].selector[sl] = 0;
             css_rules[css_rule_n].display_none = (unsigned char)hide;
             css_rules[css_rule_n].center = (unsigned char)cent;
+            css_rules[css_rule_n].bold = (unsigned char)bld;
+            css_rules[css_rule_n].italic = (unsigned char)ital_css;
+            css_rules[css_rule_n].underline = (unsigned char)under;
             css_rule_n++;
         }
     }
@@ -774,12 +781,15 @@ static void css_collect(const char *s, unsigned n)
         } else p++;
     }
 }
-static void css_for_tag(const char *name, int *hide, int *cent)
+static void css_for_tag(const char *name, int *hide, int *cent, int *bld, int *it, int *under)
 {
-    int k; *hide = *cent = 0;
+    int k; *hide = *cent = *bld = *it = *under = 0;
     for (k = 0; k < css_rule_n; k++) if (streq(css_rules[k].selector, name)) {
         if (css_rules[k].display_none) *hide = 1;
         if (css_rules[k].center) *cent = 1;
+        if (css_rules[k].bold) *bld = 1;
+        if (css_rules[k].italic) *it = 1;
+        if (css_rules[k].underline) *under = 1;
     }
 }
 
@@ -1022,8 +1032,8 @@ static int heading_size(int id)
 
 static void tag_event(struct tag *t, const char *s, unsigned n, unsigned *i)
 {
-    int css_hide = 0, css_center = 0;
-    css_for_tag(t->name, &css_hide, &css_center);
+    int css_hide = 0, css_center = 0, css_bold = 0, css_italic = 0, css_under = 0;
+    css_for_tag(t->name, &css_hide, &css_center, &css_bold, &css_italic, &css_under);
     int id = tag_id(t->name);
     int gap = M->gap_block;
 
@@ -1041,6 +1051,9 @@ static void tag_event(struct tag *t, const char *s, unsigned n, unsigned *i)
         add_anchor(t->id);
     if (t->closing) {
         if (css_center) pop_center(id);
+        if (css_bold && bold > 0) bold--;
+        if (css_italic && ital > 0) ital--;
+        if (css_under && uline > 0) uline--;
     } else {
         if (css_hide) {
             if (!t->selfclose && !is_void(id)) {
@@ -1051,6 +1064,9 @@ static void tag_event(struct tag *t, const char *s, unsigned n, unsigned *i)
             return;
         }
         if (css_center) push_center(id);
+        if (css_bold) bold++;
+        if (css_italic) ital++;
+        if (css_under) uline++;
     }
 
     if (id == T_RAW) {
