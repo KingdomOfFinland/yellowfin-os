@@ -141,9 +141,6 @@ int e1000_detect(struct pci_device *out)
 {
     u32 bar0;
     u32 bar_type;
-    u32 status;
-    u32 speed;
-    u8 mac[6];
 
     if (!out)
         return 0;
@@ -154,7 +151,6 @@ int e1000_detect(struct pci_device *out)
     }
 
     kinfo("e1000", "Intel 82540EM detected");
-
     kinfo("e1000", "PCI location %x:%x.%x",
           out->bus, out->slot, out->function);
 
@@ -173,53 +169,20 @@ int e1000_detect(struct pci_device *out)
     }
 
     bar_type = (bar0 >> 1) & 3u;
-
     if (bar_type != 0) {
         kwarn("e1000", "Unsupported BAR type", bar_type);
         return 0;
     }
 
+    /*
+     * Keep detection in PCI configuration space. MMIO registers are only
+     * accessed after e1000_init() enables PCI memory decoding.
+     */
     e1000_mmio = bar0 & 0xFFFFFFF0u;
 
     kinfo("e1000", "BAR0 is a 32-bit memory BAR");
     kinfo("e1000", "MMIO physical base: %08x", e1000_mmio);
-
-    status = e1000_read_reg(REG_STATUS);
-
-    kinfo("e1000", "STATUS register: %08x", status);
-
-    kinfo("e1000", "Link: %s",
-          (status & (1u << 1)) ? "UP" : "DOWN");
-
-    e1000_read_mac(mac);
-
-    kinfo("e1000",
-          "MAC address: %02x:%02x:%02x:%02x:%02x:%02x",
-          mac[0], mac[1], mac[2],
-          mac[3], mac[4], mac[5]);
-
-    speed = (status >> 6) & 3u;
-
-    switch (speed) {
-    case 0:
-        kinfo("e1000", "Link speed: 10 Mbps");
-        break;
-
-    case 1:
-        kinfo("e1000", "Link speed: 100 Mbps");
-        break;
-
-    case 2:
-        kinfo("e1000", "Link speed: 1000 Mbps");
-        break;
-
-    default:
-        kwarn("e1000", "Unknown link speed", speed);
-        break;
-    }
-
-    kinfo("e1000", "Duplex: %s",
-          (status & 1u) ? "Full" : "Half");
+    kinfo("e1000", "PCI identification complete; hardware init pending");
 
     return 1;
 }
