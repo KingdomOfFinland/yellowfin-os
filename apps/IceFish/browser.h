@@ -1,7 +1,7 @@
 #ifndef BROWSER_H
 #define BROWSER_H
 
-/* YellowFinOS text-first web browser. */
+/* YellowFinOS graphical web browser. */
 void browser_reset(void);
 void browser_open(void);
 void browser_draw(int x, int y, int w, int h);
