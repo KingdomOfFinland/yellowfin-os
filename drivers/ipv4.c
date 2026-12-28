@@ -263,6 +263,10 @@ u8 f[64];
     for (i = 0; i < sizeof(saved) / 4; i++)
         saved[i] = live[i];
 
+    /* Snapshot ICMP counters before tests can modify them. */
+    for (i = 0; i < sizeof(saved_icmp) / 4; i++)
+        saved_icmp[i] = live_icmp[i];
+
     st_build(f, arp_local_ip());
     ST_RUN(1, rx_icmp, 60);             /* valid, Ethernet-padded */
 
@@ -305,13 +309,11 @@ u8 f[64];
     ST_RUN(11, rx_other, 60);
 
     for (i = 0; i < sizeof(saved) / 4; i++)
-    live[i] = saved[i];
-	
-for (i = 0; i < sizeof(saved_icmp) / 4; i++)
-    saved_icmp[i] = live_icmp[i];
+        live[i] = saved[i];
 
-	for (i = 0; i < sizeof(saved_icmp) / 4; i++)
-    live_icmp[i] = saved_icmp[i];
+    /* Restore the original ICMP counters, not the test-modified values. */
+    for (i = 0; i < sizeof(saved_icmp) / 4; i++)
+        live_icmp[i] = saved_icmp[i];
 	
 
 
