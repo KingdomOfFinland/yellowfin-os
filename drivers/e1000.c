@@ -496,9 +496,18 @@ int e1000_is_ready(void)
 
 int e1000_get_mac(u8 mac[6])
 {
-    if (!e1000_ready || !mac)
+    if (!mac) {
+        kwarn("e1000", "get_mac received a null buffer", 0);
         return 0;
+    }
+
+    if (!e1000_ready) {
+        kwarn("e1000", "get_mac called while interface is not ready", 0);
+        return 0;
+    }
 
     e1000_read_mac(mac);
+    kinfo("e1000", "MAC registers: %02x:%02x:%02x:%02x:%02x:%02x",
+          mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     return 1;
 }
