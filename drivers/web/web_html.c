@@ -700,6 +700,89 @@ static const struct { const char *name; unsigned char id; } tags[] = {
     {"area", T_VOID}, {"param", T_VOID}, {"source", T_VOID}, {"track", T_VOID},
 };
 
+/* ---- first-pass CSS stylesheet support ------------------------------------ */
+#define CSS_MAX_RULES 96
+struct css_rule { char selector[16]; unsigned char display_none, center; };
+static struct css_rule css_rules[CSS_MAX_RULES];
+static int css_rule_n;
+static int css_ident(char c) { return is_alpha(c) || is_digit(c) || c == '-' || c == '_'; }
+
+/* Parse simple type-selector rules. Unsupported selectors/declarations are
+   ignored safely; collection happens before layout, regardless of rule order. */
+static void css_parse(const char *s, unsigned n)
+{
+    unsigned p = 0;
+    while (p < n && css_rule_n < CSS_MAX_RULES) {
+        char sel[16]; unsigned sl = 0; int hide = 0, cent = 0;
+        while (p < n && (is_space(s[p]) || s[p] == ',')) p++;
+        if (p + 1 < n && s[p] == '/' && s[p+1] == '*') {
+            p += 2; while (p + 1 < n && !(s[p] == '*' && s[p+1] == '/')) p++;
+            if (p + 1 < n) p += 2; continue;
+        }
+        while (p < n && css_ident(s[p])) { if (sl + 1 < sizeof(sel)) sel[sl++] = lc(s[p]); p++; }
+        sel[sl] = 0;
+        while (p < n && is_space(s[p])) p++;
+        if (!sl || p >= n || s[p] != '{') {
+            while (p < n && s[p] != '}' && s[p] != ';') p++;
+            if (p < n) p++; continue;
+        }
+        p++;
+        while (p < n && s[p] != '}') {
+            char prop[24], val[32]; unsigned pl = 0, vl = 0;
+            while (p < n && (is_space(s[p]) || s[p] == ';')) p++;
+            while (p < n && css_ident(s[p])) { if (pl + 1 < sizeof(prop)) prop[pl++] = lc(s[p]); p++; }
+            prop[pl] = 0;
+            while (p < n && is_space(s[p])) p++;
+            if (p >= n || s[p] != ':') { while (p < n && s[p] != ';' && s[p] != '}') p++; continue; }
+            p++;
+            while (p < n && is_space(s[p])) p++;
+            while (p < n && s[p] != ';' && s[p] != '}') { if (vl + 1 < sizeof(val)) val[vl++] = lc(s[p]); p++; }
+            while (vl && is_space(val[vl-1])) vl--;
+            val[vl] = 0;
+            if (streq(prop, "display") && streq(val, "none")) hide = 1;
+            if (streq(prop, "text-align") && streq(val, "center")) cent = 1;
+            if (p < n && s[p] == ';') p++;
+        }
+        if (p < n && s[p] == '}') p++;
+        if (hide || cent) {
+            unsigned k; for (k = 0; k < sl; k++) css_rules[css_rule_n].selector[k] = sel[k];
+            css_rules[css_rule_n].selector[sl] = 0;
+            css_rules[css_rule_n].display_none = (unsigned char)hide;
+            css_rules[css_rule_n].center = (unsigned char)cent;
+            css_rule_n++;
+        }
+    }
+}
+static void css_collect(const char *s, unsigned n)
+{
+    unsigned p = 0; css_rule_n = 0;
+    while (p + 6 < n) {
+        if (s[p] == '<' && lc(s[p+1]) == 's' && lc(s[p+2]) == 't' &&
+            lc(s[p+3]) == 'y' && lc(s[p+4]) == 'l' && lc(s[p+5]) == 'e' &&
+            (is_space(s[p+6]) || s[p+6] == '>')) {
+            unsigned st, en;
+            while (p < n && s[p] != '>') p++;
+            if (p >= n) break;
+            st = ++p; en = st;
+            while (en + 7 < n) {
+                if (s[en] == '<' && s[en+1] == '/' && lc(s[en+2]) == 's' &&
+                    lc(s[en+3]) == 't' && lc(s[en+4]) == 'y' &&
+                    lc(s[en+5]) == 'l' && lc(s[en+6]) == 'e') break;
+                en++;
+            }
+            css_parse(s + st, en - st); p = en;
+        } else p++;
+    }
+}
+static void css_for_tag(const char *name, int *hide, int *cent)
+{
+    int k; *hide = *cent = 0;
+    for (k = 0; k < css_rule_n; k++) if (streq(css_rules[k].selector, name)) {
+        if (css_rules[k].display_none) *hide = 1;
+        if (css_rules[k].center) *cent = 1;
+    }
+}
+
 static int tag_id(const char *name)
 {
     unsigned k;
@@ -939,6 +1022,8 @@ static int heading_size(int id)
 
 static void tag_event(struct tag *t, const char *s, unsigned n, unsigned *i)
 {
+    int css_hide = 0, css_center = 0;
+    css_for_tag(t->name, &css_hide, &css_center);
     int id = tag_id(t->name);
     int gap = M->gap_block;
 
@@ -954,6 +1039,19 @@ static void tag_event(struct tag *t, const char *s, unsigned n, unsigned *i)
 
     if (!t->closing && t->id[0])
         add_anchor(t->id);
+    if (t->closing) {
+        if (css_center) pop_center(id);
+    } else {
+        if (css_hide) {
+            if (!t->selfclose && !is_void(id)) {
+                int k = 0;
+                while (t->name[k] && k < (int)sizeof(skip_name) - 1) { skip_name[k] = t->name[k]; k++; }
+                skip_name[k] = 0; skip_depth = 1;
+            }
+            return;
+        }
+        if (css_center) push_center(id);
+    }
 
     if (id == T_RAW) {
         if (!t->closing)
@@ -1251,6 +1349,7 @@ static void run(void)
     unsigned n = html_len, i = 0, ts;
     struct tag t;
 
+    css_collect(s, n);
     if (n >= 3 && (u8)s[0] == 0xEF && (u8)s[1] == 0xBB && (u8)s[2] == 0xBF)
         i = 3;                                  /* UTF-8 byte order mark */
 
