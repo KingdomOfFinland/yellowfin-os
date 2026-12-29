@@ -5,7 +5,11 @@ And no, this is not affiliated with tunaOS. 🐟
 
 YellowfinOS is a bare-metal operating system project written primarily in C and built for the **32-bit x86 (i686)** architecture. It is not based on Linux, Windows, or BSD.
 
-## Current release
+<sub> you actually thought didn't you? 
+<sub> stoopid
+
+anyway
+ ## Current release
 
 **Version:** 0.4  
 **Release date:** 24 December 2026
